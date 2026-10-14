@@ -37,7 +37,8 @@ def fetch_candles(coin: str, interval: str, n: int = MAX_CANDLES) -> pd.DataFram
     """Return the most recent `n` candles (<= 5000) as a DataFrame indexed by UTC open time."""
     n = min(n, MAX_CANDLES)
     now_ms = int(time.time() * 1000)
-    start_ms = now_ms - n * TF_MINUTES[interval] * 60_000
+    # never ask for a window starting before the exchange existed (the API rejects it with 422)
+    start_ms = max(now_ms - n * TF_MINUTES[interval] * 60_000, 1_600_000_000_000)
     raw = _post({
         "type": "candleSnapshot",
         "req": {"coin": coin, "interval": interval, "startTime": start_ms, "endTime": now_ms},

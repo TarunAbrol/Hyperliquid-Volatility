@@ -77,7 +77,14 @@ What it does every minute:
 - **Sparkline** under each number: recent history of the stop distance, green strip = SWEET zone.
   **Click a cell** for the full chart: stop distance on a log scale with every band shaded, plus a
   second chart of volatility versus that coin's normal (dashed line = normal). Hover for values.
-- **Overall volatility** panel at the top: per timeframe, the median across all coins of
+- **BTC volatility by timeframe** panel at the top: five scrollable charts (15m, 1h, 4h, 24h,
+  1 week) of BTC's ATR as a percent of price over the full history Hyperliquid has (about 7 weeks
+  of 15m, 7 months of 1h, 2 years of 4h, and daily/weekly back to 2020). Shading shows how the
+  1.5% stop fits that timeframe at that ATR level (green = SWEET), the dashed line is the median
+  of the whole history. Drag to scroll back in time, mouse wheel to zoom, double-click to reset,
+  range buttons apply to all five. Hover for the exact date, ATR% and stop distance. Rebuilt on
+  every refresh from `volscan/mtf.py`; the coin and timeframes are set in `volscan/config.py`.
+- **Overall volatility** panel: per timeframe, the median across all coins of
   ATR-now versus ATR-normal. Below the dashed 1.0 line the market is quieter than usual, and
   cells will shift left (to lower timeframes) when it returns to normal.
 - History windows come from the data each run fetches: lean runs give about 2 days on 5m,

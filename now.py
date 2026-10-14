@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
-from volscan import alerts, dashboard, pipeline, series as hist
+from volscan import alerts, dashboard, mtf, pipeline, series as hist
 from volscan.config import TIMEFRAMES, UNIVERSE
 
 REPORTS = pipeline.ROOT / "reports"
@@ -86,6 +86,11 @@ def main():
         print_essentials(t)
         all_series = hist.merge(new_series)
 
+    print(f"BTC multi-timeframe history...", flush=True)
+    try:
+        mtf.save_local(mtf.build())
+    except Exception as e:
+        print(f"  mtf build failed, keeping last copy: {e}")
     path = dashboard.write(t, alerts.recent(), all_series)
     print(f"dashboard: {path}")
     if not args.no_open:

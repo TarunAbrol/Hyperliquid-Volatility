@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from .config import NOTIONAL_USD, STOP_PCT, TARGET_PCT, TIMEFRAMES
+from . import mtf as mtf_mod
+from .config import MTF_TFS, NOTIONAL_USD, STOP_PCT, TARGET_PCT, TIMEFRAMES
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "dashboard"
@@ -59,6 +60,12 @@ td svg.spark{display:block;margin:3px auto 0;width:64px;height:16px}
 #modal .close{float:right;cursor:pointer;color:var(--muted);font-size:20px;line-height:1}
 .tip{position:absolute;pointer-events:none;background:#000c;color:#fff;font-size:12px;padding:4px 7px;border-radius:5px;display:none;white-space:nowrap}
 .notice{margin:12px 20px 0;padding:10px 14px;border:1px solid #b45309;background:#422006;color:#fde68a;border-radius:8px;font-size:13px}
+.mtf-ctl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}
+.mtf-row{display:grid;grid-template-columns:170px minmax(0,1fr);gap:10px;align-items:center;margin-top:6px}
+@media(max-width:700px){.mtf-row{grid-template-columns:1fr}}
+.mtf-meta{font-size:12px;line-height:1.6;color:var(--muted)}.mtf-meta b{color:var(--text)}.mtf-meta .tfname{display:block;font-size:14px;font-weight:600;color:var(--text)}
+svg.mtf{width:100%;height:120px;display:block;cursor:grab;background:#0d1320;border:1px solid var(--line);border-radius:8px;touch-action:pan-y}
+.btn.on{background:#374151;border-color:#6b7280}
 .btn{background:#1f2937;color:var(--text);border:1px solid #374151;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer}
 .btn:hover{background:#374151}
 #ov{position:fixed;inset:0;background:rgba(5,8,14,.78);display:none;align-items:center;justify-content:center;z-index:20}
@@ -148,6 +155,86 @@ document.getElementById('modal').addEventListener('click',e=>{if(e.target.id==='
 """
 
 
+MTF_JS = r"""
+(function(){
+const el=document.getElementById('mtf-data'); if(!el) return;
+let M=null; try{ M=JSON.parse(el.textContent||'null'); }catch(e){ return; } if(!M||!M.tfs) return;
+const ORDER=['15m','1h','4h','1d','1w'];
+const ZC={TOO_HOT:'#7f1d1d',TIGHT:'#9a3412',SWEET:'#166534',SLOW:'#1e3a8a',DEAD:'#374151'};
+const DAY=86400000, DEF={'15m':7*DAY,'1h':30*DAY,'4h':120*DAY,'1d':365*DAY,'1w':Infinity};
+const NS='http://www.w3.org/2000/svg'; const mk=(n,a)=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);return e;};
+const fmtD=ms=>new Date(ms).toISOString().slice(0,10), fmtDT=ms=>new Date(ms).toISOString().slice(0,16).replace('T',' ');
+const bandOf=a=>{for(const z of M.zones){ if(a>=z.lo && (z.hi==null||a<z.hi)) return z.name;} return 'NA';};
+const tip=document.getElementById('tip'); const charts=[]; const L=46,R=14,T=8,B=20;
+for(const tf of ORDER){ const d=M.tfs[tf], svg=document.getElementById('mtf-'+tf); if(!d||!svg) continue;
+  const t=d.t.map(o=>d.t0+o*d.step), v=d.atr, s=v.slice().sort((a,b)=>a-b), med=s[Math.floor(s.length/2)];
+  const full=t[t.length-1]-t[0]+d.step;
+  const c={tf,t,v,med,svg,step:d.step,full,start0:t[0],end:t[t.length-1]+d.step,span:Math.min(DEF[tf],full)};
+  charts.push(c);
+  const now=v[v.length-1], meta=document.getElementById('mtf-now-'+tf);
+  if(meta) meta.innerHTML='ATR <b>'+now.toFixed(2)+'%</b><br>stop = <b>'+(M.stop_pct/now).toFixed(1)+' ATR</b> <span class="pill" style="background:'+ZC[bandOf(now)]+'">'+bandOf(now)+'</span><br><b>'+(now/med).toFixed(2)+'x</b> its median';
+  wire(c); draw(c);
+}
+function niceStep(raw){ const p=Math.pow(10,Math.floor(Math.log10(raw))); const m=raw/p; return (m<1.5?1:m<3.5?2:m<7.5?5:10)*p; }
+function lowerBound(arr,x){ let lo=0,hi=arr.length; while(lo<hi){ const m=(lo+hi)>>1; if(arr[m]<x) lo=m+1; else hi=m; } return lo; }
+function draw(c){ const svg=c.svg; while(svg.firstChild) svg.removeChild(svg.firstChild);
+  const W=svg.clientWidth||900, H=svg.clientHeight||120, x0=c.end-c.span, x1=c.end;
+  const i0=Math.max(0,lowerBound(c.t,x0)-1), i1=Math.min(c.t.length,lowerBound(c.t,x1)+1);
+  const ti=c.t.slice(i0,i1), vi=c.v.slice(i0,i1);
+  if(!vi.length){ const tx=mk('text',{x:W/2,y:H/2,'text-anchor':'middle',fill:'#9ca3af','font-size':'12'}); tx.textContent='no data in this range'; svg.appendChild(tx); c.scale=null; return; }
+  let vmax=0; for(const y of vi) if(y>vmax) vmax=y; const hi=Math.max(vmax,c.med*1.05)*1.12, lo=0;
+  const sx=x=>L+(x-x0)/(x1-x0)*(W-L-R), sy=y=>T+(1-(y-lo)/(hi-lo))*(H-T-B);
+  for(const z of M.zones){ const zl=Math.max(z.lo,lo), zh=Math.min(z.hi==null?hi:z.hi,hi); if(zh<=zl) continue; svg.appendChild(mk('rect',{x:L,y:sy(zh),width:W-L-R,height:sy(zl)-sy(zh),fill:ZC[z.name],opacity:.26})); }
+  const st=niceStep(hi/3); for(let yv=st; yv<hi; yv+=st){ const yy=sy(yv); svg.appendChild(mk('line',{x1:L,x2:W-R,y1:yy,y2:yy,stroke:'#374151','stroke-dasharray':'2 3'})); const tx=mk('text',{x:L-6,y:yy+4,'text-anchor':'end',fill:'#9ca3af','font-size':'11'}); tx.textContent=yv.toFixed(yv<1?2:1)+'%'; svg.appendChild(tx); }
+  const ym=sy(c.med); svg.appendChild(mk('line',{x1:L,x2:W-R,y1:ym,y2:ym,stroke:'#fbbf24','stroke-width':1.2,'stroke-dasharray':'4 3'}));
+  const n=Math.min(6,Math.max(2,Math.floor((W-L-R)/150))); for(let i=0;i<=n;i++){ const xv=x0+(x1-x0)*i/n; const tx=mk('text',{x:sx(xv),y:H-5,'text-anchor':i==0?'start':i==n?'end':'middle',fill:'#9ca3af','font-size':'11'}); tx.textContent=(c.span<=3*DAY?fmtDT(xv):fmtD(xv)); svg.appendChild(tx); }
+  let d=''; for(let i=0;i<ti.length;i++){ const X=Math.min(W-R,Math.max(L,sx(ti[i]))); d+=(i?'L':'M')+X.toFixed(1)+' '+sy(vi[i]).toFixed(1)+' '; }
+  svg.appendChild(mk('path',{d,fill:'none',stroke:'#e5e7eb','stroke-width':1.5,'stroke-linejoin':'round'}));
+  const li=c.t.length-1; if(c.t[li]>=x0&&c.t[li]<=x1) svg.appendChild(mk('circle',{cx:sx(c.t[li]),cy:sy(c.v[li]),r:3.5,fill:'#e5e7eb'}));
+  c.scale={sx,sy,i0,i1}; c.cross=mk('line',{x1:0,x2:0,y1:T,y2:H-B,stroke:'#9ca3af',opacity:0}); svg.appendChild(c.cross);
+  c.dot=mk('circle',{r:4,fill:'#fbbf24',opacity:0}); svg.appendChild(c.dot);
+}
+function clampEnd(c,end){ const maxEnd=c.t[c.t.length-1]+c.step, minEnd=c.start0+Math.min(c.span,c.full); return Math.max(minEnd,Math.min(maxEnd,end)); }
+function wire(c){ const svg=c.svg; let drag=null, moved=false;
+  svg.addEventListener('mousedown',e=>{ drag={x:e.clientX,end:c.end}; moved=false; svg.style.cursor='grabbing'; e.preventDefault(); });
+  window.addEventListener('mousemove',e=>{ if(!drag) return; const W=svg.clientWidth||900; const dx=e.clientX-drag.x; if(Math.abs(dx)>2) moved=true; c.end=clampEnd(c,drag.end-dx/(W-L-R)*c.span); draw(c); });
+  window.addEventListener('mouseup',()=>{ if(drag){ drag=null; svg.style.cursor='grab'; } });
+  svg.addEventListener('wheel',e=>{ e.preventDefault(); const r=svg.getBoundingClientRect(); const fx=Math.min(1,Math.max(0,(e.clientX-r.left-L)/(r.width-L-R))); const tcur=c.end-c.span+fx*c.span; const f=e.deltaY>0?1.25:0.8; c.span=Math.max(c.step*30,Math.min(c.full,c.span*f)); c.end=clampEnd(c,tcur+(1-fx)*c.span); draw(c); },{passive:false});
+  svg.addEventListener('dblclick',()=>{ c.span=Math.min(DEF[c.tf],c.full); c.end=c.t[c.t.length-1]+c.step; draw(c); });
+  svg.addEventListener('mousemove',e=>{ if(drag||!c.scale) return; const r=svg.getBoundingClientRect(); const mx=e.clientX-r.left; let bi=-1,bd=1e18; for(let i=c.scale.i0;i<c.scale.i1;i++){ const dd=Math.abs(c.scale.sx(c.t[i])-mx); if(dd<bd){bd=dd;bi=i;} } if(bi<0) return;
+    const X=c.scale.sx(c.t[bi]),Y=c.scale.sy(c.v[bi]); c.cross.setAttribute('x1',X);c.cross.setAttribute('x2',X);c.cross.setAttribute('opacity',.8); c.dot.setAttribute('cx',X);c.dot.setAttribute('cy',Y);c.dot.setAttribute('opacity',1);
+    tip.style.display='block'; tip.style.left=(e.pageX+12)+'px'; tip.style.top=(e.pageY-30)+'px'; tip.textContent=fmtDT(c.t[bi])+'  ATR '+c.v[bi].toFixed(2)+'%  ·  stop = '+(M.stop_pct/c.v[bi]).toFixed(1)+' ATR  ·  '+bandOf(c.v[bi]); });
+  svg.addEventListener('mouseleave',()=>{ if(c.cross){ c.cross.setAttribute('opacity',0); c.dot.setAttribute('opacity',0);} tip.style.display='none'; });
+  let t0=null; svg.addEventListener('touchstart',e=>{ t0={x:e.touches[0].clientX,end:c.end}; },{passive:true});
+  svg.addEventListener('touchmove',e=>{ if(!t0) return; const W=svg.clientWidth||900; c.end=clampEnd(c,t0.end-(e.touches[0].clientX-t0.x)/(W-L-R)*c.span); draw(c); },{passive:true});
+  svg.addEventListener('touchend',()=>{ t0=null; });
+}
+document.querySelectorAll('[data-mtf-span]').forEach(b=>b.addEventListener('click',()=>{ const s=b.dataset.mtfSpan; for(const c of charts){ c.span=(s==='all')?c.full:Math.min(c.full,(+s)*DAY); c.end=c.t[c.t.length-1]+c.step; draw(c); } document.querySelectorAll('[data-mtf-span]').forEach(x=>x.classList.toggle('on',x===b)); }));
+window.addEventListener('resize',()=>charts.forEach(draw));
+})();
+"""
+
+
+def _mtf_panel(m: dict | None) -> str:
+    if not m or not m.get("tfs"):
+        return ""
+    labels = m.get("labels", {})
+    rows = "".join(
+        f"<div class='mtf-row'><div class='mtf-meta'><span class='tfname'>{labels.get(tf, tf)}</span>"
+        f"<span id='mtf-now-{tf}'></span></div><svg id='mtf-{tf}' class='mtf'></svg></div>"
+        for tf, _ in MTF_TFS if tf in m["tfs"]
+    )
+    buttons = "".join(
+        f"<button class='btn' data-mtf-span='{s}'>{l}</button>"
+        for s, l in [("7", "1w"), ("30", "1m"), ("90", "3m"), ("180", "6m"), ("365", "1y"), ("1095", "3y"), ("all", "all")]
+    )
+    updated = (m.get("updated") or "")[:16].replace("T", " ")
+    return (f"<section class='panel'><h2>{html.escape(str(m.get('coin', '')))} volatility by timeframe, ATR as % of price</h2>"
+            f"<div class='mtf-ctl'>{buttons}<span class='muted' style='font-size:12px;margin-left:6px'>drag to scroll back in time · "
+            f"wheel to zoom · double-click to reset · shaded = how a {m.get('stop_pct', STOP_PCT)}% stop fits that timeframe "
+            f"(green = SWEET) · dashed = median of the full history · data to {updated} UTC</span></div>{rows}</section>")
+
+
 def _spark(s: dict | None) -> str:
     """Tiny inline SVG line of stop_in_atr with the SWEET zone shaded. Linear y, clipped at 12."""
     if not s or len(s.get("k", [])) < 2:
@@ -220,8 +307,10 @@ window.refreshNow=refreshNow;
 def render(table: pd.DataFrame, alerts: list[str], series: dict | None = None,
            tfs=TIMEFRAMES, refresh_s: int = 60, hosted: bool = False, updated: str | None = None,
            n_chunks: int = 4, stale_s: int = 300, notice: str | None = None,
-           auto_refresh: bool = True) -> str:
+           auto_refresh: bool = True, mtf: dict | None = None) -> str:
     series = series or {}
+    mtf_json = json.dumps(mtf, separators=(",", ":")).replace("</", "<\\/") if mtf else "null"
+    mtf_panel = _mtf_panel(mtf)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     if hosted and updated:
         now = datetime.fromisoformat(updated).strftime("%Y-%m-%d %H:%M UTC")
@@ -294,6 +383,7 @@ def render(table: pd.DataFrame, alerts: list[str], series: dict | None = None,
 {overlay}
 <main>
 <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
+{mtf_panel}
 <section class="panel"><h2>Overall volatility vs normal, median of all coins (1.0 = normal, dashed)</h2>
 <div class="overall">{overall}</div></section>
 <section class="panel"><h2>Stop distance in ATRs, per coin and timeframe</h2>
@@ -313,14 +403,18 @@ def render(table: pd.DataFrame, alerts: list[str], series: dict | None = None,
 </div></div>
 <div id="tip" class="tip"></div>
 <script id="series-data" type="application/json">{series_json}</script>
+<script id="mtf-data" type="application/json">{mtf_json}</script>
 <script>{JS}</script>
+<script>{MTF_JS}</script>
 <script>{extra_js}</script>
 </body></html>"""
 
 
-def write(table: pd.DataFrame, alerts: list[str], series: dict | None = None) -> Path:
+def write(table: pd.DataFrame, alerts: list[str], series: dict | None = None, mtf: dict | None = None) -> Path:
     OUT_DIR.mkdir(exist_ok=True)
-    (OUT_DIR / "index.html").write_text(render(table, alerts, series), encoding="utf-8")
+    if mtf is None:
+        mtf = mtf_mod.load_local()
+    (OUT_DIR / "index.html").write_text(render(table, alerts, series, mtf=mtf), encoding="utf-8")
     state = {"updated": datetime.now(timezone.utc).isoformat(), "rows": json.loads(table.to_json(orient="records"))}
     (OUT_DIR / "state.json").write_text(json.dumps(state), encoding="utf-8")
     return OUT_DIR / "index.html"

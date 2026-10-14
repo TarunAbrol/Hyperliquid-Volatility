@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from volscan import dashboard, pipeline  # noqa: E402
+from volscan import dashboard, mtf, pipeline  # noqa: E402
 from volscan.store import blob_env_names, blob_token, get_store  # noqa: E402
 
 N_CHUNKS = 4
@@ -55,10 +55,11 @@ NO_STORAGE_NOTICE = ("Storage token missing, so live data cannot be kept between
 def page_html(store) -> str:
     table, updated = current_table(store)
     series = store.get("series.json") or {}
+    mtf_data = store.get("mtf.json")
     notice = NO_STORAGE_NOTICE if (os.environ.get("VERCEL") and not store.persistent) else None
     return dashboard.render(table, [], series, hosted=True, updated=updated,
                             n_chunks=N_CHUNKS, stale_s=STALE_S, notice=notice,
-                            auto_refresh=store.persistent)
+                            auto_refresh=store.persistent, mtf=mtf_data)
 
 
 def refresh_chunk(store, i: int) -> dict:
@@ -85,8 +86,14 @@ def refresh_chunk(store, i: int) -> dict:
     updated = _now_iso()
     store.put("state.json", {"updated": updated, "rows": json.loads(table.to_json(orient="records"))})
     store.put("series.json", old_series)
+    try:
+        mtf_data = mtf.build()
+        store.put("mtf.json", mtf_data)
+    except Exception as e:  # the BTC panel is secondary; keep the last good copy
+        print(f"  mtf build failed: {e}", file=sys.stderr)
+        mtf_data = store.get("mtf.json")
     html = dashboard.render(table, [], old_series, hosted=True, updated=updated,
-                            n_chunks=N_CHUNKS, stale_s=STALE_S)
+                            n_chunks=N_CHUNKS, stale_s=STALE_S, mtf=mtf_data)
     return {"done": True, "chunk": i, "updated": updated, "fresh_pairs": len(all_rows), "html": html}
 
 
