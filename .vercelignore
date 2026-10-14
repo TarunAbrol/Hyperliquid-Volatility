@@ -1,0 +1,12 @@
+data/
+dashboard/
+reports/scan_latest.csv
+reports/scan_20*.csv
+reports/alerts.log
+reports/band_history.csv
+.github/
+*.bat
+PROPOSAL.md
+live.py
+scan.py
+serve.py

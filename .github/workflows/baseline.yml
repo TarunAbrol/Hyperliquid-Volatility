@@ -1,0 +1,32 @@
+# Weekly rebuild of the history baseline (reports/scan_full.csv).
+# Pushing the new baseline makes Vercel redeploy the hosted dashboard with it.
+name: weekly-baseline
+
+on:
+  schedule:
+    - cron: "0 0 * * 0"     # Sundays 00:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python now.py --full --no-open
+      - name: commit baseline
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add reports/scan_full.csv
+          if git diff --cached --quiet; then echo "no change"; else
+            git commit -m "Weekly history baseline ($(date -u +%Y-%m-%d))"
+            git push
+          fi

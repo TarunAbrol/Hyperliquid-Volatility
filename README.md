@@ -29,7 +29,14 @@ The console prints four lists: **TRADE NOW** (SWEET on a home TF, ranked), **WAT
 because volatility is compressed), **AVOID** (inside the noise on every TF), **EXPANDING** (1h
 ATR above its median: step down one timeframe). The dashboard gets the same data.
 
-## Live mode (for hosting, the thing you keep running)
+## Hosted on Vercel (free plan, refresh on open)
+
+`api/index.py` serves the dashboard from Vercel Blob state and refreshes it in four short chunks
+whenever the page is opened and the data is older than 5 minutes. Pushing to GitHub redeploys.
+Setup steps and day-to-day use are in [DEPLOY.md](DEPLOY.md). Run the same app locally with
+`python serve.py` (state in `dashboard/store/`).
+
+## Live mode (always-on loop with alerts, for a VPS)
 
 ```
 python live.py                 # runs forever; Ctrl+C stops it

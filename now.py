@@ -1,4 +1,4 @@
-"""On-demand refresh: what fits the 1.5% rule set RIGHT NOW. Lean, ~45 seconds, no background process.
+"""On-demand refresh: what fits the 1.5% rule set RIGHT NOW. Lean, ~70 seconds, no background process.
 
     python now.py            # refresh 5m/15m/30m/1h for all coins, print essentials, open dashboard
     python now.py --quick    # only each coin's home timeframes (~15 s)
@@ -8,89 +8,20 @@
 
 Lean passes fetch a short window (600 bars) per pair, which is enough for the live numbers
 (ATR now, stop distance, single-bar sweep rate). History-based numbers are merged in from
-reports/scan_full.csv, the output of the last --full pass.
+reports/scan_full.csv, the output of the last --full pass. The hosted app (api/index.py) runs the
+same pipeline; see volscan/pipeline.py.
 """
 import argparse
 import os
 import sys
-import time
 from datetime import datetime, timezone
-from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
-from volscan import alerts, dashboard, series as hist
-from volscan.classify import band, fitness
+from volscan import alerts, dashboard, pipeline, series as hist
 from volscan.config import TIMEFRAMES, UNIVERSE
-from volscan.hl_client import fetch_candles, meta_and_ctx
-from volscan.metrics import summarize_live
 
-ROOT = Path(__file__).resolve().parent
-REPORTS = ROOT / "reports"
-FULL = REPORTS / "scan_full.csv"
-
-LIVE_TFS = ["5m", "15m", "30m", "1h"]   # 4h never fits 1.5%; shown stale from the full scan only
-LIVE_BARS = 600
-SPACING_S = 0.3                          # small requests are cheap on the rate limit
-HOME_MIN_SWEET_PCT = 40.0
-HISTORY_COLS = ["atr_pct_med", "sweet_hist_pct", "toohot_hist_pct", "trend_win_pct",
-                "hunt_rate_pct", "trend_med_bars", "trend_n"]
-
-
-def load_baseline() -> pd.DataFrame:
-    if not FULL.exists():
-        sys.exit("No reports/scan_full.csv yet. Run `python now.py --full` once first (about 4 minutes).")
-    b = pd.read_csv(FULL)
-    age_days = (datetime.now(timezone.utc) - datetime.fromtimestamp(FULL.stat().st_mtime, timezone.utc)).days
-    if age_days >= 10:
-        print(f"note: history baseline is {age_days} days old; run `python now.py --full` soon.")
-    return b
-
-
-def fetch_live(pairs, atr_medians: dict) -> tuple[list[dict], dict]:
-    rows, series = [], {}
-    for i, (coin, tf) in enumerate(pairs, 1):
-        try:
-            df = fetch_candles(coin, tf, n=LIVE_BARS)
-            if len(df) < 100:
-                continue
-            r = {"coin": coin, "tf": tf}
-            r.update(summarize_live(df, tf))
-            rows.append(r)
-            series[hist.key(coin, tf)] = hist.build(df, atr_medians.get((coin, tf)))
-        except Exception as e:
-            print(f"  {coin} {tf}: {e}", file=sys.stderr)
-        if i % 25 == 0:
-            print(f"  {i}/{len(pairs)}", flush=True)
-        time.sleep(SPACING_S)
-    return rows, series
-
-
-def build_table(base: pd.DataFrame, live_rows: list[dict]) -> pd.DataFrame:
-    live = pd.DataFrame(live_rows)
-    live_cols = ["atr_pct_now", "stop_in_atr", "bar_range_ge_stop_pct", "bar_range_p95_pct", "ft_med_bars", "as_of", "bars"]
-    h = base[["coin", "tf"] + [c for c in HISTORY_COLS if c in base.columns]]
-    t = h.merge(live[["coin", "tf"] + live_cols], on=["coin", "tf"], how="left", suffixes=("", "_live"))
-    t["stale"] = t["atr_pct_now"].isna()
-    # pairs not refreshed keep their last full-scan numbers, dimmed on the dashboard
-    old = base.set_index(["coin", "tf"])
-    for c in live_cols:
-        if c in old.columns:
-            t[c] = t[c].where(~t["stale"], t.set_index(["coin", "tf"]).index.map(old[c]))
-    t["atr_ratio_now_vs_med"] = t["atr_pct_now"] / t["atr_pct_med"]
-    t["band"] = t["stop_in_atr"].map(band)
-    t["fitness"] = [fitness(r) for r in t.to_dict("records")]
-    best = t.loc[t.groupby("coin")["sweet_hist_pct"].idxmax(), ["coin", "tf"]]
-    t["home_tf"] = t["coin"].map(dict(zip(best["coin"], best["tf"])))
-    t["is_home"] = t["sweet_hist_pct"] >= HOME_MIN_SWEET_PCT
-    t["tradeable"] = (t["band"] == "SWEET") & t["is_home"] & ~t["stale"]
-    try:
-        ctx = meta_and_ctx()
-        t = t.join(ctx[["funding_hr_pct", "day_ntl_vlm"]], on="coin")
-    except Exception as e:
-        print(f"  context fetch failed: {e}", file=sys.stderr)
-    return t.sort_values(["coin", "tf"]).reset_index(drop=True)
+REPORTS = pipeline.ROOT / "reports"
 
 
 def print_essentials(t: pd.DataFrame) -> None:
@@ -134,21 +65,23 @@ def main():
 
     if args.full:
         from live import Scanner
-        sc = Scanner(args.coins, TIMEFRAMES)
-        t = sc.cycle(force_all=True)
+        t = Scanner(args.coins, TIMEFRAMES).cycle(force_all=True)
         t["stale"] = False
         print_essentials(t)
         all_series = hist.load()
     else:
-        base = load_baseline()
-        pairs = [(c, tf) for c in args.coins for tf in LIVE_TFS]
-        if args.quick:
-            home = base[base["sweet_hist_pct"] >= HOME_MIN_SWEET_PCT]
-            pairs = [(r.coin, r.tf) for r in home.itertuples() if r.coin in args.coins and r.tf in LIVE_TFS]
-        print(f"refreshing {len(pairs)} pairs ({LIVE_BARS} bars each)...", flush=True)
-        medians = {(r.coin, r.tf): r.atr_pct_med for r in base.itertuples()}
-        rows, new_series = fetch_live(pairs, medians)
-        t = build_table(base, rows)
+        try:
+            base = pipeline.load_baseline()
+        except FileNotFoundError as e:
+            sys.exit(str(e))
+        age = pipeline.baseline_age_days()
+        if age >= 10:
+            print(f"note: history baseline is {age:.0f} days old; run `python now.py --full` soon.")
+        pairs = pipeline.home_pairs(base, args.coins) if args.quick else pipeline.live_pairs(args.coins)
+        print(f"refreshing {len(pairs)} pairs ({pipeline.LIVE_BARS} bars each)...", flush=True)
+        rows, new_series = pipeline.fetch_live(pairs, pipeline.medians(base), log=lambda m: print(m, flush=True))
+        t = pipeline.assemble(base, rows)
+        REPORTS.mkdir(exist_ok=True)
         t.to_csv(REPORTS / "scan_latest.csv", index=False)
         print_essentials(t)
         all_series = hist.merge(new_series)

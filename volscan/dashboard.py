@@ -58,9 +58,16 @@ td svg.spark{display:block;margin:3px auto 0;width:64px;height:16px}
 #modal .ct{font-size:12px;color:var(--muted);margin:10px 0 2px}
 #modal .close{float:right;cursor:pointer;color:var(--muted);font-size:20px;line-height:1}
 .tip{position:absolute;pointer-events:none;background:#000c;color:#fff;font-size:12px;padding:4px 7px;border-radius:5px;display:none;white-space:nowrap}
+.btn{background:#1f2937;color:var(--text);border:1px solid #374151;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer}
+.btn:hover{background:#374151}
+#ov{position:fixed;inset:0;background:rgba(5,8,14,.78);display:none;align-items:center;justify-content:center;z-index:20}
+.ovbox{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 22px;width:min(460px,92vw);text-align:center}
+.ovtrack{height:8px;background:#1f2937;border-radius:4px;margin-top:12px;overflow:hidden}
+#ovbar{height:100%;width:0;background:var(--accent);transition:width .4s}
 """
 
 JS = r"""
+(function(){
 const S = JSON.parse(document.getElementById('series-data').textContent);
 const BANDS = [[0,1.5,'#7f1d1d','TOO_HOT'],[1.5,2.5,'#9a3412','TIGHT'],[2.5,6,'#166534','SWEET'],[6,12,'#1e3a8a','SLOW'],[12,1e9,'#374151','DEAD']];
 const fmtT = ms => { const d=new Date(ms); return d.toISOString().slice(5,16).replace('T',' '); };
@@ -119,6 +126,7 @@ function openCell(key){
   });
 }
 function closeModal(){document.getElementById('modal').classList.remove('open');}
+window.openCell=openCell; window.closeModal=closeModal;
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();});
 document.querySelectorAll('td.cell').forEach(td=>td.addEventListener('click',()=>openCell(td.dataset.key)));
 document.getElementById('modal').addEventListener('click',e=>{if(e.target.id==='modal')closeModal();});
@@ -134,6 +142,7 @@ document.getElementById('modal').addEventListener('click',e=>{if(e.target.id==='
     requestAnimationFrame(()=>chart(svg, ts, med, {ylog:false,ref:1,yticks:[0.5,1,1.5,2],fmt:v=>(+v).toFixed(2),unit:'x normal'}));
     const lbl=document.getElementById('ovv-'+tf); if(lbl&&med.length) lbl.textContent=med[med.length-1].toFixed(2)+'x';
   }
+})();
 })();
 """
 
@@ -174,10 +183,43 @@ def _cell(row: pd.Series | None, s: dict | None) -> str:
             f'<span class="sub">{row["atr_ratio_now_vs_med"]:.2f}x</span>{_spark(s)}</td>')
 
 
+HOSTED_JS = r"""
+(function(){
+const UPDATED = Date.parse(document.body.dataset.updated || '') || 0;
+const N_CHUNKS = +document.body.dataset.chunks, STALE_S = +document.body.dataset.stale;
+let refreshing = false;
+function ageLabel(){ const el=document.getElementById('age'); if(!el) return;
+  if(!UPDATED){ el.textContent='no live data yet'; return; }
+  const m=Math.floor((Date.now()-UPDATED)/60000); el.textContent='updated '+(m<1?'just now':m+' min ago'); }
+async function refreshNow(){
+  if(refreshing) return; refreshing=true;
+  const ov=document.getElementById('ov'), bar=document.getElementById('ovbar'), msg=document.getElementById('ovmsg');
+  ov.style.display='flex';
+  try{
+    for(let i=0;i<N_CHUNKS;i++){
+      msg.textContent='Fetching live candles from Hyperliquid… chunk '+(i+1)+' of '+N_CHUNKS;
+      bar.style.width=Math.round(i/N_CHUNKS*100)+'%';
+      const r=await fetch('/api/refresh?chunk='+i,{cache:'no-store'}); const j=await r.json();
+      if(j.error){ msg.textContent='Refresh failed: '+j.error; bar.style.background='#ef4444'; refreshing=false; return; }
+      if(j.done){ bar.style.width='100%'; document.open(); document.write(j.html); document.close(); return; }
+    }
+  }catch(e){ msg.textContent='Refresh failed: '+e; refreshing=false; }
+}
+ageLabel(); setInterval(ageLabel, 30000);
+if(!UPDATED || Date.now()-UPDATED > STALE_S*1000) refreshNow();
+setInterval(()=>{ if(Date.now()-UPDATED > STALE_S*1000) refreshNow(); }, 60000);
+window.refreshNow=refreshNow;
+})();
+"""
+
+
 def render(table: pd.DataFrame, alerts: list[str], series: dict | None = None,
-           tfs=TIMEFRAMES, refresh_s: int = 60) -> str:
+           tfs=TIMEFRAMES, refresh_s: int = 60, hosted: bool = False, updated: str | None = None,
+           n_chunks: int = 4, stale_s: int = 300) -> str:
     series = series or {}
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    if hosted and updated:
+        now = datetime.fromisoformat(updated).strftime("%Y-%m-%d %H:%M UTC")
     idx = {(r.coin, r.tf): pd.Series(r._asdict()) for r in table.itertuples(index=False)}
     coins = sorted(table["coin"].unique())
 
@@ -214,13 +256,34 @@ def render(table: pd.DataFrame, alerts: list[str], series: dict | None = None,
     )
     series_json = json.dumps(series, separators=(",", ":")).replace("</", "<\\/")
 
+    if hosted:
+        head_extra = ""
+        body_attrs = (f' data-updated="{html.escape(updated or "")}" data-chunks="{n_chunks}" data-stale="{stale_s}"')
+        status = (f'<span class="muted" id="age"></span>'
+                  f'<span class="muted">data as of {now}</span>'
+                  f'<button class="btn" onclick="refreshNow()">Refresh now</button>'
+                  f'<span class="muted" style="font-size:12px">auto-refreshes when older than {stale_s // 60} min</span>')
+        overlay = ('<div id="ov"><div class="ovbox"><div id="ovmsg">Refreshing…</div>'
+                   '<div class="ovtrack"><div id="ovbar"></div></div>'
+                   '<div class="muted" style="font-size:12px;margin-top:8px">about 30–60 seconds; the page updates by itself</div></div></div>')
+        alerts_panel = ""
+        extra_js = HOSTED_JS
+    else:
+        head_extra = f'<meta http-equiv="refresh" content="{refresh_s}">'
+        body_attrs = ""
+        status = f'<span class="muted">updated {now} · page refreshes every {refresh_s}s</span>'
+        overlay = ""
+        alerts_panel = f'<section class="panel"><h2>Recent alerts</h2>{alert_html}</section>'
+        extra_js = ""
+
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="refresh" content="{refresh_s}">
-<title>Volatility List</title><style>{CSS}</style></head><body>
+{head_extra}
+<title>Volatility List</title><style>{CSS}</style></head><body{body_attrs}>
 <header><h1>Volatility List</h1>
 <span class="muted">rules {STOP_PCT}% stop / {TARGET_PCT}% target, ${NOTIONAL_USD:,} notional</span>
-<span class="muted">updated {now} · page refreshes every {refresh_s}s</span></header>
+{status}</header>
+{overlay}
 <main>
 <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
 <section class="panel"><h2>Overall volatility vs normal, median of all coins (1.0 = normal, dashed)</h2>
@@ -233,7 +296,7 @@ def render(table: pd.DataFrame, alerts: list[str], series: dict | None = None,
 <aside style="display:flex;flex-direction:column;gap:16px">
 <section class="panel"><h2>Tradeable now</h2><table class="list">{trade_rows}</table></section>
 <section class="panel"><h2>Regime (1h ATR vs median)</h2><table class="list">{regime_rows}</table></section>
-<section class="panel"><h2>Recent alerts</h2>{alert_html}</section>
+{alerts_panel}
 </aside></main>
 <div id="modal"><div class="box"><span class="close" onclick="closeModal()">×</span>
 <h3 id="m-title"></h3><div class="stats" id="m-stats"></div>
@@ -243,6 +306,7 @@ def render(table: pd.DataFrame, alerts: list[str], series: dict | None = None,
 <div id="tip" class="tip"></div>
 <script id="series-data" type="application/json">{series_json}</script>
 <script>{JS}</script>
+<script>{extra_js}</script>
 </body></html>"""
 
 
