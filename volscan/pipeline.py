@@ -36,9 +36,14 @@ def load_baseline() -> pd.DataFrame:
 
 
 def baseline_age_days() -> float:
+    """Age of the baseline from the newest candle it contains (file mtimes are not reliable after git)."""
     if not FULL.exists():
         return float("inf")
-    return (datetime.now(timezone.utc) - datetime.fromtimestamp(FULL.stat().st_mtime, timezone.utc)).days
+    try:
+        newest = pd.to_datetime(pd.read_csv(FULL, usecols=["as_of"])["as_of"], utc=True).max()
+        return (datetime.now(timezone.utc) - newest.to_pydatetime()).days
+    except Exception:
+        return (datetime.now(timezone.utc) - datetime.fromtimestamp(FULL.stat().st_mtime, timezone.utc)).days
 
 
 def medians(base: pd.DataFrame) -> dict:

@@ -1,19 +1,15 @@
 """Small JSON document store for the hosted app.
 
-BlobStore  - Vercel Blob via its REST API; used when BLOB_READ_WRITE_TOKEN is set (Vercel injects it
-             once a Blob store is connected to the project).
+BlobStore  - Vercel Blob through the official `vercel` Python SDK. Needs BLOB_READ_WRITE_TOKEN
+             (the Python SDK has no identity-based auth yet, so the token must be set as a
+             project environment variable; see DEPLOY.md). Works with private and public stores.
 LocalStore - files under dashboard/store/; used for local development (python serve.py).
 """
 import json
 import os
-import time
 from pathlib import Path
 
-import requests
-
 ROOT = Path(__file__).resolve().parent.parent
-BLOB_API = "https://blob.vercel-storage.com"
-BLOB_API_VERSION = "11"
 
 
 class LocalStore:
@@ -47,63 +43,47 @@ class LocalStore:
 class BlobStore:
     persistent = True
 
-    def __init__(self, token: str, prefix: str = "volatility-list/"):
+    def __init__(self, token: str, prefix: str = "volatility-list/", access: str | None = None):
+        from vercel.blob import BlobNotFoundError, get, put  # imported lazily: not needed locally
+        self._get, self._put, self._notfound = get, put, BlobNotFoundError
         self.token = token
         self.prefix = prefix
-        self._urls: dict[str, str] = {}
+        self.access = access or os.environ.get("BLOB_ACCESS", "private")
 
-    def _headers(self, **extra) -> dict:
-        h = {"authorization": f"Bearer {self.token}", "x-api-version": BLOB_API_VERSION}
-        h.update(extra)
-        return h
-
-    def _resolve_url(self, name: str) -> str | None:
-        if name in self._urls:
-            return self._urls[name]
-        r = requests.get(BLOB_API, params={"prefix": self.prefix + name, "limit": 1},
-                         headers=self._headers(), timeout=15)
-        r.raise_for_status()
-        blobs = r.json().get("blobs", [])
-        if not blobs:
-            return None
-        self._urls[name] = blobs[0]["url"]
-        return self._urls[name]
+    def _other(self) -> str:
+        return "public" if self.access == "private" else "private"
 
     def get(self, name: str):
-        url = self._resolve_url(name)
-        if not url:
-            return None
-        # Authenticated read: required for private stores, harmless for public ones.
-        headers = self._headers(**{"cache-control": "no-cache"})
-        r = requests.get(url, params={"v": int(time.time())}, headers=headers, timeout=20)
-        if r.status_code == 404:
-            self._urls.pop(name, None)
-            return None
-        if r.status_code in (401, 403):
-            # some private-store setups serve content only through the API host
-            r = requests.get(BLOB_API, params={"url": url, "download": "1"}, headers=self._headers(), timeout=20)
-        if r.status_code >= 400:
-            raise RuntimeError(f"Blob GET {name} failed: {r.status_code} {r.text[:300]}")
-        return r.json()
+        path = self.prefix + name
+        for access in (self.access, self._other()):
+            try:
+                r = self._get(path, access=access, token=self.token, use_cache=False)
+            except self._notfound:
+                return None
+            except Exception as e:  # wrong access level for this store -> try the other one
+                last = e
+                continue
+            if r is None:
+                return None
+            self.access = access
+            return json.loads(r.content)
+        raise RuntimeError(f"Blob GET {name} failed: {last}")
 
     def put(self, name: str, obj) -> None:
         body = json.dumps(obj, separators=(",", ":")).encode("utf-8")
-        r = requests.put(
-            f"{BLOB_API}/{self.prefix}{name}", data=body,
-            headers=self._headers(**{
-                "x-content-type": "application/json",
-                "x-add-random-suffix": "0",
-                "x-allow-overwrite": "1",
-                "x-cache-control-max-age": "60",
-            }),
-            timeout=30,
-        )
-        if r.status_code >= 400:
-            raise RuntimeError(f"Blob PUT {name} failed: {r.status_code} {r.text[:300]}")
-        self._urls[name] = r.json().get("url") or r.json().get("downloadUrl")
+        path = self.prefix + name
+        for access in (self.access, self._other()):
+            try:
+                self._put(path, body, access=access, content_type="application/json",
+                          overwrite=True, cache_control_max_age=60, token=self.token)
+                self.access = access
+                return
+            except Exception as e:
+                last = e
+        raise RuntimeError(f"Blob PUT {name} failed: {last}")
 
     def describe(self) -> str:
-        return "Vercel Blob"
+        return f"Vercel Blob ({self.access})"
 
 
 def blob_token() -> str | None:

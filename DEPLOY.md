@@ -10,9 +10,14 @@ than 5 minutes. Nothing runs when nobody is looking, which is what keeps it insi
    `deltabond37-tech/Hyperliquid-Volatility`. Framework preset: **Other**. Leave build settings
    empty. Click **Deploy**. The first build takes 2 to 3 minutes (it installs pandas).
 2. **Add a Blob store.** In the new project: *Storage* tab → *Create Database* → **Blob** → any
-   name → *Connect to project*. This injects `BLOB_READ_WRITE_TOKEN` into the project.
-3. **Redeploy once** so the function picks up the token: *Deployments* → latest → *Redeploy*.
-4. Open the project URL (something like `https://hyperliquid-volatility.vercel.app`). The first
+   name → *Connect to project*.
+3. **Give the function the store's token.** Newer stores only inject `BLOB_STORE_ID`, and the
+   Python SDK needs the static token. Open the store page, click the **.env.local** tab in the
+   Quickstart box, and copy the value of `BLOB_READ_WRITE_TOKEN` (starts with `vercel_blob_rw_`).
+   Then *Project Settings* → *Environment Variables* → *Add*: key `BLOB_READ_WRITE_TOKEN`, paste
+   the value, all environments → *Save*.
+4. **Redeploy once** so the function picks up the token: *Deployments* → latest → *Redeploy*.
+5. Open the project URL (something like `https://hyperliquid-volatility.vercel.app`). The first
    open shows the baseline grid behind a progress bar for about a minute while it fetches live
    candles, then the live grid appears. After that, opens are instant and it re-fetches only
    when the data is older than 5 minutes.

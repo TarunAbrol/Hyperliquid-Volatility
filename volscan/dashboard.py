@@ -201,11 +201,13 @@ async function refreshNow(){
       msg.textContent='Fetching live candles from Hyperliquid… chunk '+(i+1)+' of '+N_CHUNKS;
       bar.style.width=Math.round(i/N_CHUNKS*100)+'%';
       const r=await fetch('/api/refresh?chunk='+i,{cache:'no-store'}); const j=await r.json();
-      if(j.error){ msg.textContent='Refresh failed: '+j.error; bar.style.background='#ef4444'; refreshing=false; return; }
+      if(j.error){ msg.textContent='Refresh failed: '+j.error; bar.style.background='#ef4444'; refreshing=false; document.getElementById('ovclose').style.display='inline-block'; return; }
       if(j.done){ bar.style.width='100%'; document.open(); document.write(j.html); document.close(); return; }
     }
-  }catch(e){ msg.textContent='Refresh failed: '+e; refreshing=false; }
+  }catch(e){ msg.textContent='Refresh failed: '+e; refreshing=false; document.getElementById('ovclose').style.display='inline-block'; }
 }
+function closeOverlay(){ const ov=document.getElementById('ov'); ov.style.display='none'; document.getElementById('ovbar').style.width='0'; document.getElementById('ovbar').style.background=''; document.getElementById('ovclose').style.display='none'; }
+window.closeOverlay=closeOverlay;
 ageLabel(); setInterval(ageLabel, 30000);
 const AUTO = document.body.dataset.auto !== '0';
 if(AUTO && (!UPDATED || Date.now()-UPDATED > STALE_S*1000)) refreshNow();
@@ -270,7 +272,8 @@ def render(table: pd.DataFrame, alerts: list[str], series: dict | None = None,
         banner = f'<div class="notice">{html.escape(notice)}</div>' if notice else ""
         overlay = (banner + '<div id="ov"><div class="ovbox"><div id="ovmsg">Refreshing…</div>'
                    '<div class="ovtrack"><div id="ovbar"></div></div>'
-                   '<div class="muted" style="font-size:12px;margin-top:8px">about 30–60 seconds; the page updates by itself</div></div></div>')
+                   '<div class="muted" style="font-size:12px;margin-top:8px">about 30–60 seconds; the page updates by itself</div>'
+                   '<button id="ovclose" class="btn" style="display:none;margin-top:10px" onclick="closeOverlay()">Close</button></div></div>')
         alerts_panel = ""
         extra_js = HOSTED_JS
     else:

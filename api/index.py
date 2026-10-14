@@ -46,8 +46,9 @@ def current_table(store):
     return pipeline.assemble(base, [], with_ctx=False), None
 
 
-NO_STORAGE_NOTICE = ("Storage is not connected, so live data cannot be kept between visits. "
-                     "In Vercel: Storage tab → Create Database → Blob → Connect to Project, then Redeploy. "
+NO_STORAGE_NOTICE = ("Storage token missing, so live data cannot be kept between visits. "
+                     "In Vercel: open the Blob store → '.env.local' tab → copy the BLOB_READ_WRITE_TOKEN value → "
+                     "Project Settings → Environment Variables → add BLOB_READ_WRITE_TOKEN → Redeploy. "
                      "Until then this page shows the history baseline only.")
 
 
