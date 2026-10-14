@@ -73,11 +73,17 @@ class BlobStore:
         url = self._resolve_url(name)
         if not url:
             return None
-        r = requests.get(url, params={"v": int(time.time())}, headers={"cache-control": "no-cache"}, timeout=20)
+        # Authenticated read: required for private stores, harmless for public ones.
+        headers = self._headers(**{"cache-control": "no-cache"})
+        r = requests.get(url, params={"v": int(time.time())}, headers=headers, timeout=20)
         if r.status_code == 404:
             self._urls.pop(name, None)
             return None
-        r.raise_for_status()
+        if r.status_code in (401, 403):
+            # some private-store setups serve content only through the API host
+            r = requests.get(BLOB_API, params={"url": url, "download": "1"}, headers=self._headers(), timeout=20)
+        if r.status_code >= 400:
+            raise RuntimeError(f"Blob GET {name} failed: {r.status_code} {r.text[:300]}")
         return r.json()
 
     def put(self, name: str, obj) -> None:
@@ -94,7 +100,7 @@ class BlobStore:
         )
         if r.status_code >= 400:
             raise RuntimeError(f"Blob PUT {name} failed: {r.status_code} {r.text[:300]}")
-        self._urls[name] = r.json()["url"]
+        self._urls[name] = r.json().get("url") or r.json().get("downloadUrl")
 
     def describe(self) -> str:
         return "Vercel Blob"
