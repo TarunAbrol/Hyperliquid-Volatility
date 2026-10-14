@@ -106,6 +106,22 @@ class BlobStore:
         return "Vercel Blob"
 
 
-def get_store():
+def blob_token() -> str | None:
+    """BLOB_READ_WRITE_TOKEN, or any prefixed variant Vercel may inject (e.g. MYSTORE_BLOB_READ_WRITE_TOKEN)."""
     token = os.environ.get("BLOB_READ_WRITE_TOKEN")
+    if token:
+        return token
+    for k, v in os.environ.items():
+        if k.endswith("BLOB_READ_WRITE_TOKEN") and v:
+            return v
+    return None
+
+
+def blob_env_names() -> list[str]:
+    """Names (never values) of environment variables that look storage-related, for diagnostics."""
+    return sorted(k for k in os.environ if "BLOB" in k.upper())
+
+
+def get_store():
+    token = blob_token()
     return BlobStore(token) if token else LocalStore()

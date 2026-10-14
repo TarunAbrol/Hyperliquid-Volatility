@@ -21,7 +21,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from volscan import dashboard, pipeline  # noqa: E402
-from volscan.store import get_store  # noqa: E402
+from volscan.store import blob_env_names, blob_token, get_store  # noqa: E402
 
 N_CHUNKS = 4
 STALE_S = 300
@@ -118,7 +118,9 @@ class handler(BaseHTTPRequestHandler):
                     "updated": state.get("updated"), "age_s": _age_s(state.get("updated")),
                     "rows": len(state.get("rows", [])), "store": store.describe(),
                     "persistent": store.persistent,
-                    "blob_token_present": bool(os.environ.get("BLOB_READ_WRITE_TOKEN")),
+                    "blob_token_present": bool(blob_token()),
+                    "blob_env_names": blob_env_names(),
+                    "vercel_env": os.environ.get("VERCEL_ENV"),
                     "baseline_age_days": pipeline.baseline_age_days(),
                 }))
             if u.path == "/health":
