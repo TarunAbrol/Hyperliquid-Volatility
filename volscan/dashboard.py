@@ -58,6 +58,7 @@ td svg.spark{display:block;margin:3px auto 0;width:64px;height:16px}
 #modal .ct{font-size:12px;color:var(--muted);margin:10px 0 2px}
 #modal .close{float:right;cursor:pointer;color:var(--muted);font-size:20px;line-height:1}
 .tip{position:absolute;pointer-events:none;background:#000c;color:#fff;font-size:12px;padding:4px 7px;border-radius:5px;display:none;white-space:nowrap}
+.notice{margin:12px 20px 0;padding:10px 14px;border:1px solid #b45309;background:#422006;color:#fde68a;border-radius:8px;font-size:13px}
 .btn{background:#1f2937;color:var(--text);border:1px solid #374151;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer}
 .btn:hover{background:#374151}
 #ov{position:fixed;inset:0;background:rgba(5,8,14,.78);display:none;align-items:center;justify-content:center;z-index:20}
@@ -206,8 +207,9 @@ async function refreshNow(){
   }catch(e){ msg.textContent='Refresh failed: '+e; refreshing=false; }
 }
 ageLabel(); setInterval(ageLabel, 30000);
-if(!UPDATED || Date.now()-UPDATED > STALE_S*1000) refreshNow();
-setInterval(()=>{ if(Date.now()-UPDATED > STALE_S*1000) refreshNow(); }, 60000);
+const AUTO = document.body.dataset.auto !== '0';
+if(AUTO && (!UPDATED || Date.now()-UPDATED > STALE_S*1000)) refreshNow();
+if(AUTO) setInterval(()=>{ if(Date.now()-UPDATED > STALE_S*1000) refreshNow(); }, 60000);
 window.refreshNow=refreshNow;
 })();
 """
@@ -215,7 +217,8 @@ window.refreshNow=refreshNow;
 
 def render(table: pd.DataFrame, alerts: list[str], series: dict | None = None,
            tfs=TIMEFRAMES, refresh_s: int = 60, hosted: bool = False, updated: str | None = None,
-           n_chunks: int = 4, stale_s: int = 300) -> str:
+           n_chunks: int = 4, stale_s: int = 300, notice: str | None = None,
+           auto_refresh: bool = True) -> str:
     series = series or {}
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     if hosted and updated:
@@ -258,12 +261,14 @@ def render(table: pd.DataFrame, alerts: list[str], series: dict | None = None,
 
     if hosted:
         head_extra = ""
-        body_attrs = (f' data-updated="{html.escape(updated or "")}" data-chunks="{n_chunks}" data-stale="{stale_s}"')
+        body_attrs = (f' data-updated="{html.escape(updated or "")}" data-chunks="{n_chunks}" '
+                      f'data-stale="{stale_s}" data-auto="{1 if auto_refresh else 0}"')
         status = (f'<span class="muted" id="age"></span>'
                   f'<span class="muted">data as of {now}</span>'
                   f'<button class="btn" onclick="refreshNow()">Refresh now</button>'
                   f'<span class="muted" style="font-size:12px">auto-refreshes when older than {stale_s // 60} min</span>')
-        overlay = ('<div id="ov"><div class="ovbox"><div id="ovmsg">Refreshing…</div>'
+        banner = f'<div class="notice">{html.escape(notice)}</div>' if notice else ""
+        overlay = (banner + '<div id="ov"><div class="ovbox"><div id="ovmsg">Refreshing…</div>'
                    '<div class="ovtrack"><div id="ovbar"></div></div>'
                    '<div class="muted" style="font-size:12px;margin-top:8px">about 30–60 seconds; the page updates by itself</div></div></div>')
         alerts_panel = ""

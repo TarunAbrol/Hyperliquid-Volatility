@@ -8,6 +8,7 @@ GET  /api/state             small JSON with the last update time and age
 GET  /health                liveness
 """
 import json
+import os
 import sys
 import traceback
 from datetime import datetime, timezone
@@ -45,11 +46,18 @@ def current_table(store):
     return pipeline.assemble(base, [], with_ctx=False), None
 
 
+NO_STORAGE_NOTICE = ("Storage is not connected, so live data cannot be kept between visits. "
+                     "In Vercel: Storage tab → Create Database → Blob → Connect to Project, then Redeploy. "
+                     "Until then this page shows the history baseline only.")
+
+
 def page_html(store) -> str:
     table, updated = current_table(store)
     series = store.get("series.json") or {}
+    notice = NO_STORAGE_NOTICE if (os.environ.get("VERCEL") and not store.persistent) else None
     return dashboard.render(table, [], series, hosted=True, updated=updated,
-                            n_chunks=N_CHUNKS, stale_s=STALE_S)
+                            n_chunks=N_CHUNKS, stale_s=STALE_S, notice=notice,
+                            auto_refresh=store.persistent)
 
 
 def refresh_chunk(store, i: int) -> dict:
@@ -100,6 +108,8 @@ class handler(BaseHTTPRequestHandler):
             if u.path in ("/", "/index.html"):
                 return self._send(200, page_html(store), "text/html; charset=utf-8")
             if u.path == "/api/refresh":
+                if os.environ.get("VERCEL") and not store.persistent:
+                    return self._send(200, json.dumps({"error": NO_STORAGE_NOTICE}))
                 i = int(q.get("chunk", ["0"])[0])
                 return self._send(200, json.dumps(refresh_chunk(store, i)))
             if u.path == "/api/state":
@@ -107,6 +117,8 @@ class handler(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps({
                     "updated": state.get("updated"), "age_s": _age_s(state.get("updated")),
                     "rows": len(state.get("rows", [])), "store": store.describe(),
+                    "persistent": store.persistent,
+                    "blob_token_present": bool(os.environ.get("BLOB_READ_WRITE_TOKEN")),
                     "baseline_age_days": pipeline.baseline_age_days(),
                 }))
             if u.path == "/health":

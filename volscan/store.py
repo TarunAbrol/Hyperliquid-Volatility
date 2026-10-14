@@ -17,9 +17,19 @@ BLOB_API_VERSION = "11"
 
 
 class LocalStore:
+    """File store. Persistent on a normal machine; on a read-only deployment (Vercel without a
+    Blob token) it falls back to the temp dir, which does not survive between invocations."""
+    persistent = True
+
     def __init__(self, directory: Path = ROOT / "dashboard" / "store"):
         self.dir = directory
-        self.dir.mkdir(parents=True, exist_ok=True)
+        try:
+            self.dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            import tempfile
+            self.dir = Path(tempfile.gettempdir()) / "volatility-list-store"
+            self.dir.mkdir(parents=True, exist_ok=True)
+            self.persistent = False
 
     def get(self, name: str):
         p = self.dir / name
@@ -31,10 +41,12 @@ class LocalStore:
         (self.dir / name).write_text(json.dumps(obj, separators=(",", ":")), encoding="utf-8")
 
     def describe(self) -> str:
-        return f"local files in {self.dir}"
+        return f"local files in {self.dir}" + ("" if self.persistent else " (temporary, not persistent)")
 
 
 class BlobStore:
+    persistent = True
+
     def __init__(self, token: str, prefix: str = "volatility-list/"):
         self.token = token
         self.prefix = prefix
