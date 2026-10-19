@@ -1,8 +1,12 @@
 # Volatility List
 
 Scanner that tells you, for each Hyperliquid perp in your universe, **which timeframe a fixed
-1.5% stop / 1.5% target actually fits right now**, and how badly that stop has historically been
-"hunted" (stopped, then price went to target anyway) on each timeframe.
+1.5% stop actually fits right now**, and how badly that stop has historically been "hunted"
+(stopped, then price went to target anyway) on each timeframe.
+
+**Current rules (since 19 Oct 2026):** stop 1.5%, target 1.0%, reward:risk 1:1.5, $5000 notional.
+Break-even win rate after fees is about 64% with taker orders, 61% with maker orders. Both
+numbers live in `volscan/config.py` and everything else derives from them.
 
 See [PROPOSAL.md](PROPOSAL.md) for the diagnosis, the findings from the first scan and the roadmap.
 

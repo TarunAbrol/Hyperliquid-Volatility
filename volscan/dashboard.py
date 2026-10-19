@@ -12,7 +12,8 @@ from pathlib import Path
 import pandas as pd
 
 from . import mtf as mtf_mod
-from .config import MTF_TFS, NOTIONAL_USD, STOP_PCT, TARGET_PCT, TIMEFRAMES
+from .config import (BREAKEVEN_WR, BREAKEVEN_WR_MAKER, MTF_TFS, NOTIONAL_USD, REWARD_RISK, STOP_PCT,
+                     TARGET_PCT, TIMEFRAMES)
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "dashboard"
@@ -127,7 +128,8 @@ function openCell(key){
   const m=document.getElementById('modal'); m.classList.add('open');
   const kNow=s.k[s.k.length-1], rNow=s.r[s.r.length-1];
   document.getElementById('m-title').textContent=coin+' '+tf+'  ·  stop distance history';
-  document.getElementById('m-stats').innerHTML='now <b>'+kNow.toFixed(1)+' ATR</b> ('+bandOf(kNow)+')  ·  ATR now <b>'+(1.5/kNow).toFixed(2)+'%</b>  ·  normal ATR <b>'+s.med.toFixed(2)+'%</b>  ·  volatility vs normal <b>'+rNow.toFixed(2)+'x</b>  ·  window '+fmtT(s.t[0])+' → '+fmtT(s.t[s.t.length-1])+' UTC';
+  const STOP=+document.body.dataset.stop||1.5;
+  document.getElementById('m-stats').innerHTML='now <b>'+kNow.toFixed(1)+' ATR</b> ('+bandOf(kNow)+')  ·  ATR now <b>'+(STOP/kNow).toFixed(2)+'%</b>  ·  normal ATR <b>'+s.med.toFixed(2)+'%</b>  ·  volatility vs normal <b>'+rNow.toFixed(2)+'x</b>  ·  window '+fmtT(s.t[0])+' → '+fmtT(s.t[s.t.length-1])+' UTC';
   requestAnimationFrame(()=>{
     chart(document.getElementById('m-k'), s.t, s.k, {ylog:true,bands:true,yticks:[0.5,1,1.5,2.5,4,6,12,20,40],fmt:v=>(+v).toFixed(1),unit:' ATR'});
     chart(document.getElementById('m-r'), s.t, s.r, {ylog:false,ref:1,yticks:[0.5,1,1.5,2,3],fmt:v=>(+v).toFixed(2),unit:'x normal'});
@@ -376,9 +378,9 @@ def render(table: pd.DataFrame, alerts: list[str], series: dict | None = None,
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 {head_extra}
-<title>Volatility List</title><style>{CSS}</style></head><body{body_attrs}>
+<title>Volatility List</title><style>{CSS}</style></head><body{body_attrs} data-stop="{STOP_PCT}">
 <header><h1>Volatility List</h1>
-<span class="muted">rules {STOP_PCT}% stop / {TARGET_PCT}% target, ${NOTIONAL_USD:,} notional</span>
+<span class="muted">rules: {STOP_PCT}% stop / {TARGET_PCT}% target (R:R {REWARD_RISK}), ${NOTIONAL_USD:,} notional · break-even win rate {BREAKEVEN_WR:.0f}% taker, {BREAKEVEN_WR_MAKER:.0f}% maker</span>
 {status}</header>
 {overlay}
 <main>
@@ -388,7 +390,7 @@ def render(table: pd.DataFrame, alerts: list[str], series: dict | None = None,
 <div class="overall">{overall}</div></section>
 <section class="panel"><h2>Stop distance in ATRs, per coin and timeframe</h2>
 <div class="legend">{legend}<span style="outline:2px solid #fbbf24;background:transparent">home TF (≥40% of history SWEET)</span><span style="background:transparent">★ tradeable now</span></div>
-<div class="muted" style="font-size:12px;margin-bottom:8px">Big number = how many current ATRs fit inside the 1.5% stop. Small number = current ATR vs its multi-month median (below 1 = volatility compressed). Sparkline = recent history of the big number, green strip = SWEET zone. Click a cell for the full chart.</div>
+<div class="muted" style="font-size:12px;margin-bottom:8px">Big number = how many current ATRs fit inside the {STOP_PCT}% stop. Small number = current ATR vs its multi-month median (below 1 = volatility compressed). Sparkline = recent history of the big number, green strip = SWEET zone. Click a cell for the full chart.</div>
 {''.join(grid)}
 </section></div>
 <aside style="display:flex;flex-direction:column;gap:16px">

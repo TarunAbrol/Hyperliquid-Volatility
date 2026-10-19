@@ -1,4 +1,4 @@
-"""On-demand refresh: what fits the 1.5% rule set RIGHT NOW. Lean, ~70 seconds, no background process.
+"""On-demand refresh: what fits the fixed-% rule set RIGHT NOW. Lean, ~70 seconds, no background process.
 
     python now.py            # refresh 5m/15m/30m/1h for all coins, print essentials, open dashboard
     python now.py --quick    # only each coin's home timeframes (~15 s)
@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 import pandas as pd
 
 from volscan import alerts, dashboard, mtf, pipeline, series as hist
-from volscan.config import TIMEFRAMES, UNIVERSE
+from volscan.config import BREAKEVEN_WR, STOP_PCT, TARGET_PCT, TIMEFRAMES, UNIVERSE
 
 REPORTS = pipeline.ROOT / "reports"
 
@@ -32,11 +32,12 @@ def print_essentials(t: pd.DataFrame) -> None:
     print(f"\n===== ESSENTIALS  {now}  |  1h volatility below its median on {compressed}/{len(one_h)} coins =====")
 
     trade = fresh[fresh["tradeable"]].sort_values("fitness", ascending=False)
-    print("\nTRADE NOW  (1.5% stop sits in the SWEET band on a home timeframe)")
-    print(f"  {'pair':14s}{'stop/ATR':>9s}{'ATR%':>7s}{'sweep%':>8s}{'hunt%':>7s}{'bars to 1.5%':>14s}{'fit':>5s}")
+    print(f"\nTRADE NOW  ({STOP_PCT}% stop sits in the SWEET band on a home timeframe; "
+          f"target {TARGET_PCT}%, break-even win rate {BREAKEVEN_WR:.0f}%)")
+    print(f"  {'pair':14s}{'stop/ATR':>9s}{'ATR%':>7s}{'sweep%':>8s}{'hunt%':>7s}{'bars to resolve':>16s}{'fit':>5s}")
     for r in trade.itertuples(index=False):
         print(f"  {r.coin + ' ' + r.tf:14s}{r.stop_in_atr:9.1f}{r.atr_pct_now:7.2f}{r.bar_range_ge_stop_pct:8.0f}"
-              f"{r.hunt_rate_pct:7.0f}{r.ft_med_bars:14.0f}{r.fitness:5.0f}")
+              f"{r.hunt_rate_pct:7.0f}{r.ft_med_bars:16.0f}{r.fitness:5.0f}")
     if trade.empty:
         print("  none")
 

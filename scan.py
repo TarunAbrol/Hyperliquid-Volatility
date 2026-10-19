@@ -1,5 +1,5 @@
 """Scan the token universe across timeframes and rank token/timeframe pairs by how well a
-fixed 1.5% stop / 1.5% target fits their current volatility.
+fixed %-stop / %-target rule set (volscan/config.py) fits their current volatility.
 
 Usage:
     python scan.py                 # fetch fresh data, write reports/scan_<ts>.csv, print summary
@@ -70,7 +70,7 @@ def print_summary(out: pd.DataFrame, tfs):
     piv = out.pivot(index="coin", columns="tf", values="hunt_rate_pct").reindex(columns=tfs)
     print(piv.round(0).to_string())
 
-    print("\n=== Median bars for a 1.5% move to resolve (first touch, unconditional) ===")
+    print("\n=== Median bars for the stop/target bracket to resolve (first touch, unconditional) ===")
     piv = out.pivot(index="coin", columns="tf", values="ft_med_bars").reindex(columns=tfs)
     print(piv.round(0).to_string())
 

@@ -1,5 +1,7 @@
-"""Turn metric rows into a plain-English volatility class for the 1.5%/1.5% rule set."""
+"""Turn metric rows into a plain-English volatility class for the fixed-% stop rule set."""
 import numpy as np
+
+from .config import BREAKEVEN_WR
 
 # Stop distance measured in current ATRs of the entry timeframe.
 # Below 1.5 a single ordinary bar can take the stop; above 6 the target needs so many bars
@@ -33,10 +35,11 @@ def fitness(row: dict) -> float:
     s += 40 * max(0.0, 1 - abs(np.log(k / 3.5)) / np.log(3.0))
     # 15 pts: single-bar sweep risk
     s += 15 * max(0.0, 1 - row["bar_range_ge_stop_pct"] / 10)
-    # 25 pts: trend-conditional win rate above break-even (~53%)
+    # 25 pts: trend-conditional win rate relative to the rule set's break-even
+    # (0 pts at 8 points below break-even, full marks 12 points above it)
     w = row.get("trend_win_pct", np.nan)
     if not np.isnan(w):
-        s += 25 * min(1.0, max(0.0, (w - 45) / 20))
+        s += 25 * min(1.0, max(0.0, (w - (BREAKEVEN_WR - 8)) / 20))
     # 10 pts: low hunt rate
     h = row.get("hunt_rate_pct", np.nan)
     if not np.isnan(h):

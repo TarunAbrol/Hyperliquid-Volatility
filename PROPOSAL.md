@@ -1,4 +1,17 @@
-# Volatility Classification for a Fixed 1.5% / 1.5% Rule Set
+# Volatility Classification for a Fixed %-Stop Rule Set
+
+> **Rule change, 19 Oct 2026.** Target reduced from 1.5% to **1.0%**; stop stays **1.5%**
+> (reward:risk 1:1.5). Consequences, with the same fee assumptions as below:
+> a win pays $45.50 net, a loss costs $79.50 net, so the **break-even win rate is 64% with
+> taker orders and 61% with maker orders**, up from 53%. The stop analysis in this document
+> (bands, home timeframes, the SWEET rule) is unchanged because the stop did not change. The
+> first-touch numbers (trend win %, hunt rate, bars to resolve) were recomputed with the 1.0%
+> target; the 1% target is reached faster, so win rates rise a little, but not by enough to
+> offset the higher break-even. The entry edge required is now materially larger: aim for a
+> 70%+ direction hit rate on starred pairs. The analysis below is kept as written for the
+> original 1:1 rules.
+
+
 
 Scan date: 11 Oct 2026. Data: Hyperliquid perps, last 5000 candles per coin per timeframe
 (5m ≈ 17 days, 15m ≈ 52 days, 30m ≈ 104 days, 1h ≈ 208 days, 4h ≈ 833 days).

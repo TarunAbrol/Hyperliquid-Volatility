@@ -1,4 +1,5 @@
-"""Volatility / stop-fitness metrics for a fixed %-stop, 1:1 rule set.
+"""Volatility / stop-fitness metrics for a fixed %-stop / fixed %-target rule set
+(STOP_PCT and TARGET_PCT in config; the bracket may be asymmetric).
 
 All functions take an OHLC DataFrame (open, high, low, close) and return plain numbers
 so they can be dropped into a table row.
