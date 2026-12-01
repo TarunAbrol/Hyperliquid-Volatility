@@ -2,7 +2,8 @@
 
 The page embeds all data (table + history series), so it can be opened directly from disk
 (dashboard/index.html) or served with `python -m http.server` from the dashboard folder.
-Every grid cell carries a sparkline of its stop distance history and opens a full chart on click.
+Every cell shows ATR as % of price, coloured by how it compares with that pair's normal, with a
+sparkline of that comparison; click a cell for the full history.
 """
 import html
 import json
@@ -12,20 +13,13 @@ from pathlib import Path
 import pandas as pd
 
 from . import mtf as mtf_mod
-from .config import (BREAKEVEN_WR, BREAKEVEN_WR_MAKER, MTF_TFS, NOTIONAL_USD, REWARD_RISK, STOP_PCT,
-                     TARGET_PCT, TIMEFRAMES)
+from .classify import REGIME_COLOR, REGIMES
+from .config import ATR_N, MTF_TFS, TIMEFRAMES
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "dashboard"
 
-BAND_COLOR = {
-    "TOO_HOT": "#7f1d1d",
-    "TIGHT": "#9a3412",
-    "SWEET": "#166534",
-    "SLOW": "#1e3a8a",
-    "DEAD": "#374151",
-    "NA": "#111827",
-}
+REGIMES_JS = json.dumps([[lo, hi if hi != float("inf") else 1e9, col, name] for lo, hi, name, col in REGIMES])
 
 CSS = """
 :root{--bg:#0b0f17;--panel:#111827;--line:#1f2937;--text:#e5e7eb;--muted:#9ca3af;--accent:#22c55e;--ink:#f3f4f6}
@@ -41,7 +35,6 @@ th{font-weight:600;color:var(--muted);font-size:12px;padding:4px 6px;text-align:
 td{padding:5px 6px 3px;text-align:center;border-radius:6px;font-variant-numeric:tabular-nums;min-width:62px}
 td.cell{cursor:pointer}td.cell:hover{filter:brightness(1.25)}
 td.coin{text-align:left;font-weight:600;background:transparent}
-td.home{outline:2px solid #fbbf24;outline-offset:-2px}
 td .sub{display:block;font-size:11px;opacity:.75}
 td svg.spark{display:block;margin:3px auto 0;width:64px;height:16px}
 .legend span{display:inline-block;padding:2px 8px;border-radius:5px;margin:0 6px 6px 0;font-size:12px}
@@ -66,6 +59,7 @@ td svg.spark{display:block;margin:3px auto 0;width:64px;height:16px}
 @media(max-width:700px){.mtf-row{grid-template-columns:1fr}}
 .mtf-meta{font-size:12px;line-height:1.6;color:var(--muted)}.mtf-meta b{color:var(--text)}.mtf-meta .tfname{display:block;font-size:14px;font-weight:600;color:var(--text)}
 svg.mtf{width:100%;height:120px;display:block;cursor:grab;background:#0d1320;border:1px solid var(--line);border-radius:8px;touch-action:pan-y}
+.pill{display:inline-block;padding:0 6px;border-radius:4px;font-size:11px;color:var(--ink)}
 .btn.on{background:#374151;border-color:#6b7280}
 .btn{background:#1f2937;color:var(--text);border:1px solid #374151;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer}
 .btn:hover{background:#374151}
@@ -78,12 +72,12 @@ svg.mtf{width:100%;height:120px;display:block;cursor:grab;background:#0d1320;bor
 JS = r"""
 (function(){
 const S = JSON.parse(document.getElementById('series-data').textContent);
-const BANDS = [[0,1.5,'#7f1d1d','TOO_HOT'],[1.5,2.5,'#9a3412','TIGHT'],[2.5,6,'#166534','SWEET'],[6,12,'#1e3a8a','SLOW'],[12,1e9,'#374151','DEAD']];
+const REG = JSON.parse(document.getElementById('regime-data').textContent);
 const fmtT = ms => { const d=new Date(ms); return d.toISOString().slice(5,16).replace('T',' '); };
 const NS='http://www.w3.org/2000/svg';
 function el(n,a){const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);return e;}
 
-// Generic single-series line chart. opts: {ylog, bands, ref, yticks, fmt}
+// Generic single-series line chart. opts: {ylog, bands, ref, yticks, fmt}; bands = [[lo,hi,colour],...]
 function chart(svg, t, y, opts){
   while(svg.firstChild) svg.removeChild(svg.firstChild);
   const W=svg.clientWidth||800, H=svg.clientHeight||260, L=44, R=56, T=10, B=24;
@@ -96,7 +90,7 @@ function chart(svg, t, y, opts){
   if(opts.ref!=null){ lo=Math.min(lo,opts.ref*0.9); hi=Math.max(hi,opts.ref*1.1); }
   const sx = v => L + (v-x0)/((x1-x0)||1)*(W-L-R);
   const sy = v => { const f=opts.ylog?(Math.log(v)-Math.log(lo))/(Math.log(hi)-Math.log(lo)):(v-lo)/(hi-lo); return T+(1-f)*(H-T-B); };
-  if(opts.bands){ for(const [a,b,c] of BANDS){ const ya=sy(Math.max(a,lo)), yb=sy(Math.min(b,hi)); if(yb<ya) svg.appendChild(el('rect',{x:L,y:yb,width:W-L-R,height:ya-yb,fill:c,opacity:.28})); } }
+  if(opts.bands){ for(const [a,b,c] of opts.bands){ const ya=sy(Math.max(a,lo)), yb=sy(Math.min(b,hi)); if(yb<ya) svg.appendChild(el('rect',{x:L,y:yb,width:W-L-R,height:ya-yb,fill:c,opacity:.28})); } }
   const mini = W < 420;
   const ticks = mini ? [] : (opts.yticks || []);
   for(const v of ticks){ if(v<lo||v>hi) continue; const yy=sy(v);
@@ -122,17 +116,20 @@ function chart(svg, t, y, opts){
     tip.textContent=fmtT(p[0])+'  '+(opts.fmt?opts.fmt(p[1]):p[1])+(opts.unit||''); };
   svg.onmouseleave=()=>{cross.setAttribute('opacity',0);dot.setAttribute('opacity',0);tip.style.display='none';};
 }
-const bandOf = k => (BANDS.find(b=>k>=b[0]&&k<b[1])||BANDS[4])[3];
+const regimeOf = r => (REG.find(b=>r>=b[0]&&r<b[1])||REG[REG.length-1])[3];
+const atrOf = s => s.a || (s.k||[]).map(k=>k?1.5/k:null);   // older stored series kept stop distance (1.5%/ATR)
 function openCell(key){
   const s=S[key]; if(!s) return; const [coin,tf]=key.split('|');
   const m=document.getElementById('modal'); m.classList.add('open');
-  const kNow=s.k[s.k.length-1], rNow=s.r[s.r.length-1];
-  document.getElementById('m-title').textContent=coin+' '+tf+'  ·  stop distance history';
-  const STOP=+document.body.dataset.stop||1.5;
-  document.getElementById('m-stats').innerHTML='now <b>'+kNow.toFixed(1)+' ATR</b> ('+bandOf(kNow)+')  ·  ATR now <b>'+(STOP/kNow).toFixed(2)+'%</b>  ·  normal ATR <b>'+s.med.toFixed(2)+'%</b>  ·  volatility vs normal <b>'+rNow.toFixed(2)+'x</b>  ·  window '+fmtT(s.t[0])+' → '+fmtT(s.t[s.t.length-1])+' UTC';
+  const a=atrOf(s), aNow=a[a.length-1], rNow=s.r[s.r.length-1];
+  document.getElementById('m-title').textContent=coin+' '+tf+'  ·  volatility history';
+  document.getElementById('m-stats').innerHTML='ATR now <b>'+aNow.toFixed(2)+'%</b>  ·  normal ATR <b>'+s.med.toFixed(2)+'%</b>  ·  vs normal <b>'+rNow.toFixed(2)+'x</b> ('+regimeOf(rNow)+')  ·  window '+fmtT(s.t[0])+' → '+fmtT(s.t[s.t.length-1])+' UTC';
+  const pct=v=>(+v).toFixed(v<0.1?3:2);
+  const mx=Math.max(s.med,...a.filter(v=>v!=null&&isFinite(v))), p10=Math.pow(10,Math.floor(Math.log10(mx/4))), m4=mx/4/p10;
+  const st=(m4<1.5?1:m4<3.5?2:m4<7.5?5:10)*p10, ticks=[]; for(let v=st; v<=mx*1.2; v+=st) ticks.push(+v.toPrecision(6));
   requestAnimationFrame(()=>{
-    chart(document.getElementById('m-k'), s.t, s.k, {ylog:true,bands:true,yticks:[0.5,1,1.5,2.5,4,6,12,20,40],fmt:v=>(+v).toFixed(1),unit:' ATR'});
-    chart(document.getElementById('m-r'), s.t, s.r, {ylog:false,ref:1,yticks:[0.5,1,1.5,2,3],fmt:v=>(+v).toFixed(2),unit:'x normal'});
+    chart(document.getElementById('m-k'), s.t, a, {ylog:false,ref:s.med,yticks:ticks,fmt:pct,unit:'%'});
+    chart(document.getElementById('m-r'), s.t, s.r, {ylog:false,ref:1,bands:REG,yticks:[0.5,1,1.5,2,3],fmt:v=>(+v).toFixed(2),unit:'x normal'});
   });
 }
 function closeModal(){document.getElementById('modal').classList.remove('open');}
@@ -149,7 +146,7 @@ document.getElementById('modal').addEventListener('click',e=>{if(e.target.id==='
     const acc={}; for(const s of byTf[tf]) s.t.forEach((t,i)=>{ if(s.r[i]!=null)(acc[t]=acc[t]||[]).push(s.r[i]); });
     const ts=Object.keys(acc).map(Number).sort((a,b)=>a-b);
     const med=ts.map(t=>{const a=acc[t].slice().sort((x,y)=>x-y); return a[Math.floor(a.length/2)];});
-    requestAnimationFrame(()=>chart(svg, ts, med, {ylog:false,ref:1,yticks:[0.5,1,1.5,2],fmt:v=>(+v).toFixed(2),unit:'x normal'}));
+    requestAnimationFrame(()=>chart(svg, ts, med, {ylog:false,ref:1,bands:REG,yticks:[0.5,1,1.5,2],fmt:v=>(+v).toFixed(2),unit:'x normal'}));
     const lbl=document.getElementById('ovv-'+tf); if(lbl&&med.length) lbl.textContent=med[med.length-1].toFixed(2)+'x';
   }
 })();
@@ -162,11 +159,11 @@ MTF_JS = r"""
 const el=document.getElementById('mtf-data'); if(!el) return;
 let M=null; try{ M=JSON.parse(el.textContent||'null'); }catch(e){ return; } if(!M||!M.tfs) return;
 const ORDER=['15m','1h','4h','1d','1w'];
-const ZC={TOO_HOT:'#7f1d1d',TIGHT:'#9a3412',SWEET:'#166534',SLOW:'#1e3a8a',DEAD:'#374151'};
+const REG=JSON.parse(document.getElementById('regime-data').textContent);
 const DAY=86400000, DEF={'15m':7*DAY,'1h':30*DAY,'4h':120*DAY,'1d':365*DAY,'1w':Infinity};
 const NS='http://www.w3.org/2000/svg'; const mk=(n,a)=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);return e;};
 const fmtD=ms=>new Date(ms).toISOString().slice(0,10), fmtDT=ms=>new Date(ms).toISOString().slice(0,16).replace('T',' ');
-const bandOf=a=>{for(const z of M.zones){ if(a>=z.lo && (z.hi==null||a<z.hi)) return z.name;} return 'NA';};
+const regOf=r=>(REG.find(b=>r>=b[0]&&r<b[1])||REG[REG.length-1]);
 const tip=document.getElementById('tip'); const charts=[]; const L=46,R=14,T=8,B=20;
 for(const tf of ORDER){ const d=M.tfs[tf], svg=document.getElementById('mtf-'+tf); if(!d||!svg) continue;
   const t=d.t.map(o=>d.t0+o*d.step), v=d.atr, s=v.slice().sort((a,b)=>a-b), med=s[Math.floor(s.length/2)];
@@ -174,7 +171,7 @@ for(const tf of ORDER){ const d=M.tfs[tf], svg=document.getElementById('mtf-'+tf
   const c={tf,t,v,med,svg,step:d.step,full,start0:t[0],end:t[t.length-1]+d.step,span:Math.min(DEF[tf],full)};
   charts.push(c);
   const now=v[v.length-1], meta=document.getElementById('mtf-now-'+tf);
-  if(meta) meta.innerHTML='ATR <b>'+now.toFixed(2)+'%</b><br>stop = <b>'+(M.stop_pct/now).toFixed(1)+' ATR</b> <span class="pill" style="background:'+ZC[bandOf(now)]+'">'+bandOf(now)+'</span><br><b>'+(now/med).toFixed(2)+'x</b> its median';
+  if(meta){ const g=regOf(now/med); meta.innerHTML='ATR <b>'+now.toFixed(2)+'%</b> of price<br><b>'+(now/med).toFixed(2)+'x</b> its median ('+med.toFixed(2)+'%)<br><span class="pill" style="background:'+g[2]+'">'+g[3]+'</span>'; }
   wire(c); draw(c);
 }
 function niceStep(raw){ const p=Math.pow(10,Math.floor(Math.log10(raw))); const m=raw/p; return (m<1.5?1:m<3.5?2:m<7.5?5:10)*p; }
@@ -186,7 +183,7 @@ function draw(c){ const svg=c.svg; while(svg.firstChild) svg.removeChild(svg.fir
   if(!vi.length){ const tx=mk('text',{x:W/2,y:H/2,'text-anchor':'middle',fill:'#9ca3af','font-size':'12'}); tx.textContent='no data in this range'; svg.appendChild(tx); c.scale=null; return; }
   let vmax=0; for(const y of vi) if(y>vmax) vmax=y; const hi=Math.max(vmax,c.med*1.05)*1.12, lo=0;
   const sx=x=>L+(x-x0)/(x1-x0)*(W-L-R), sy=y=>T+(1-(y-lo)/(hi-lo))*(H-T-B);
-  for(const z of M.zones){ const zl=Math.max(z.lo,lo), zh=Math.min(z.hi==null?hi:z.hi,hi); if(zh<=zl) continue; svg.appendChild(mk('rect',{x:L,y:sy(zh),width:W-L-R,height:sy(zl)-sy(zh),fill:ZC[z.name],opacity:.26})); }
+  for(const g of REG){ const zl=Math.max(g[0]*c.med,lo), zh=Math.min(g[1]*c.med,hi); if(zh<=zl) continue; svg.appendChild(mk('rect',{x:L,y:sy(zh),width:W-L-R,height:sy(zl)-sy(zh),fill:g[2],opacity:.26})); }
   const st=niceStep(hi/3); for(let yv=st; yv<hi; yv+=st){ const yy=sy(yv); svg.appendChild(mk('line',{x1:L,x2:W-R,y1:yy,y2:yy,stroke:'#374151','stroke-dasharray':'2 3'})); const tx=mk('text',{x:L-6,y:yy+4,'text-anchor':'end',fill:'#9ca3af','font-size':'11'}); tx.textContent=yv.toFixed(yv<1?2:1)+'%'; svg.appendChild(tx); }
   const ym=sy(c.med); svg.appendChild(mk('line',{x1:L,x2:W-R,y1:ym,y2:ym,stroke:'#fbbf24','stroke-width':1.2,'stroke-dasharray':'4 3'}));
   const n=Math.min(6,Math.max(2,Math.floor((W-L-R)/150))); for(let i=0;i<=n;i++){ const xv=x0+(x1-x0)*i/n; const tx=mk('text',{x:sx(xv),y:H-5,'text-anchor':i==0?'start':i==n?'end':'middle',fill:'#9ca3af','font-size':'11'}); tx.textContent=(c.span<=3*DAY?fmtDT(xv):fmtD(xv)); svg.appendChild(tx); }
@@ -205,7 +202,7 @@ function wire(c){ const svg=c.svg; let drag=null, moved=false;
   svg.addEventListener('dblclick',()=>{ c.span=Math.min(DEF[c.tf],c.full); c.end=c.t[c.t.length-1]+c.step; draw(c); });
   svg.addEventListener('mousemove',e=>{ if(drag||!c.scale) return; const r=svg.getBoundingClientRect(); const mx=e.clientX-r.left; let bi=-1,bd=1e18; for(let i=c.scale.i0;i<c.scale.i1;i++){ const dd=Math.abs(c.scale.sx(c.t[i])-mx); if(dd<bd){bd=dd;bi=i;} } if(bi<0) return;
     const X=c.scale.sx(c.t[bi]),Y=c.scale.sy(c.v[bi]); c.cross.setAttribute('x1',X);c.cross.setAttribute('x2',X);c.cross.setAttribute('opacity',.8); c.dot.setAttribute('cx',X);c.dot.setAttribute('cy',Y);c.dot.setAttribute('opacity',1);
-    tip.style.display='block'; tip.style.left=(e.pageX+12)+'px'; tip.style.top=(e.pageY-30)+'px'; tip.textContent=fmtDT(c.t[bi])+'  ATR '+c.v[bi].toFixed(2)+'%  ·  stop = '+(M.stop_pct/c.v[bi]).toFixed(1)+' ATR  ·  '+bandOf(c.v[bi]); });
+    tip.style.display='block'; tip.style.left=(e.pageX+12)+'px'; tip.style.top=(e.pageY-30)+'px'; tip.textContent=fmtDT(c.t[bi])+'  ATR '+c.v[bi].toFixed(2)+'%  ·  '+(c.v[bi]/c.med).toFixed(2)+'x median  ·  '+regOf(c.v[bi]/c.med)[3]; });
   svg.addEventListener('mouseleave',()=>{ if(c.cross){ c.cross.setAttribute('opacity',0); c.dot.setAttribute('opacity',0);} tip.style.display='none'; });
   let t0=null; svg.addEventListener('touchstart',e=>{ t0={x:e.touches[0].clientX,end:c.end}; },{passive:true});
   svg.addEventListener('touchmove',e=>{ if(!t0) return; const W=svg.clientWidth||900; c.end=clampEnd(c,t0.end-(e.touches[0].clientX-t0.x)/(W-L-R)*c.span); draw(c); },{passive:true});
@@ -233,44 +230,49 @@ def _mtf_panel(m: dict | None) -> str:
     updated = (m.get("updated") or "")[:16].replace("T", " ")
     return (f"<section class='panel'><h2>{html.escape(str(m.get('coin', '')))} volatility by timeframe, ATR as % of price</h2>"
             f"<div class='mtf-ctl'>{buttons}<span class='muted' style='font-size:12px;margin-left:6px'>drag to scroll back in time · "
-            f"wheel to zoom · double-click to reset · shaded = how a {m.get('stop_pct', STOP_PCT)}% stop fits that timeframe "
-            f"(green = SWEET) · dashed = median of the full history · data to {updated} UTC</span></div>{rows}</section>")
+            f"wheel to zoom · double-click to reset · shaded = regime vs the median (blue quiet, grey normal, red expanded) "
+            f"· dashed = median of the full history · data to {updated} UTC</span></div>{rows}</section>")
 
 
 def _spark(s: dict | None) -> str:
-    """Tiny inline SVG line of stop_in_atr with the SWEET zone shaded. Linear y, clipped at 12."""
-    if not s or len(s.get("k", [])) < 2:
+    """Tiny inline SVG line of ATR vs its median, NORMAL strip (0.9-1.1x) shaded. Clipped at 3x."""
+    if not s or len([r for r in s.get("r", []) if r is not None]) < 2:
         return ""
-    ks = [min(12.0, max(0.0, k)) for k in s["k"]]
+    rs = [min(3.0, max(0.0, r)) for r in s["r"] if r is not None]
     W, H = 64, 16
-    n = len(ks)
-    hi = max(8.0, max(ks))
-    pts = " ".join(f"{i / (n - 1) * W:.1f},{H - k / hi * (H - 1):.1f}" for i, k in enumerate(ks))
-    y_sweet_top = H - 6 / hi * (H - 1)
-    y_sweet_bot = H - 2.5 / hi * (H - 1)
+    n = len(rs)
+    hi = max(2.0, max(rs))
+
+    def y(v):
+        return H - v / hi * (H - 1)
+
+    pts = " ".join(f"{i / (n - 1) * W:.1f},{y(r):.1f}" for i, r in enumerate(rs))
     return (f'<svg class="spark" viewBox="0 0 {W} {H}" preserveAspectRatio="none">'
-            f'<rect x="0" y="{y_sweet_top:.1f}" width="{W}" height="{y_sweet_bot - y_sweet_top:.1f}" fill="#22c55e" opacity=".22"/>'
+            f'<rect x="0" y="{y(1.1):.1f}" width="{W}" height="{y(0.9) - y(1.1):.1f}" fill="#9ca3af" opacity=".25"/>'
             f'<polyline points="{pts}" fill="none" stroke="#e5e7eb" stroke-width="1.3" vector-effect="non-scaling-stroke"/></svg>')
 
 
+def _num(v, nd: int = 2) -> str:
+    return "–" if v is None or pd.isna(v) else f"{v:.{nd}f}"
+
+
 def _cell(row: pd.Series | None, s: dict | None) -> str:
-    if row is None or pd.isna(row.get("stop_in_atr", float("nan"))):
+    if row is None or pd.isna(row.get("atr_pct_now", float("nan"))):
         return '<td style="background:#111827" class="muted">–</td>'
-    band = row["band"]
-    classes = "cell" + (" home" if row.get("is_home", False) else "")
-    star = " ★" if row.get("tradeable", False) else ""
+    reg = row.get("regime", "NA")
     stale = bool(row.get("stale", False))
     dim = "opacity:.4;" if stale else ""
-    title = (f"{row['coin']} {row['tf']}: {band}{' (STALE, from last full scan)' if stale else ''}\n"
-             f"ATR now {row['atr_pct_now']:.2f}% ({row['atr_ratio_now_vs_med']:.2f}x median)\n"
-             f"bars with range>={STOP_PCT}%: {row['bar_range_ge_stop_pct']:.0f}%\n"
-             f"hunt rate {row['hunt_rate_pct']:.0f}%  trend win {row['trend_win_pct']:.0f}%\n"
-             f"median bars to resolve {row['ft_med_bars']:.0f}\n"
-             f"history in SWEET {row['sweet_hist_pct']:.0f}%\nclick for history chart")
-    return (f'<td class="{classes}" data-key="{row["coin"]}|{row["tf"]}" '
-            f'style="{dim}background:{BAND_COLOR.get(band, "#111827")}" '
-            f'title="{html.escape(title)}">{row["stop_in_atr"]:.1f}{star}'
-            f'<span class="sub">{row["atr_ratio_now_vs_med"]:.2f}x</span>{_spark(s)}</td>')
+    ratio = row.get("atr_ratio_now_vs_med", float("nan"))
+    atr = row["atr_pct_now"]
+    title = (f"{row['coin']} {row['tf']}: {reg}{' (STALE, from last full scan)' if stale else ''}\n"
+             f"ATR({ATR_N}) now {atr:.3f}% of price\n"
+             f"normal (multi-month median) {_num(row.get('atr_pct_med'), 3)}%  ->  {_num(ratio)}x normal\n"
+             f"typical bar range {_num(row.get('bar_range_med_pct'))}%, 95th pct {_num(row.get('bar_range_p95_pct'))}%\n"
+             f"click for history chart")
+    return (f'<td class="cell" data-key="{row["coin"]}|{row["tf"]}" '
+            f'style="{dim}background:{REGIME_COLOR.get(reg, "#111827")}" '
+            f'title="{html.escape(title)}">{atr:.{3 if atr < 0.1 else 2}f}%'
+            f'<span class="sub">{_num(ratio)}x</span>{_spark(s)}</td>')
 
 
 HOSTED_JS = r"""
@@ -330,22 +332,22 @@ def render(table: pd.DataFrame, alerts: list[str], series: dict | None = None,
         grid.append(f"<td class='muted' style='background:transparent'>{volm}</td></tr>")
     grid.append("</tbody></table>")
 
-    trade = table[table["tradeable"] == True].sort_values("fitness", ascending=False)  # noqa: E712
-    trade_rows = "".join(
-        f"<tr><td><b>{r.coin}</b> {r.tf}</td><td>{r.stop_in_atr:.1f} ATR</td>"
-        f"<td>{r.atr_pct_now:.2f}%</td><td>{r.fitness:.0f}</td></tr>"
-        for r in trade.itertuples(index=False)
-    ) or "<tr><td class='muted'>nothing is SWEET on its home timeframe right now</td></tr>"
-
-    one_h = table[table["tf"] == "1h"].sort_values("atr_ratio_now_vs_med", ascending=False)
+    one_h = table[(table["tf"] == "1h") & table["atr_pct_now"].notna()]
+    rank_rows = "".join(
+        f"<tr><td><b>{r.coin}</b></td><td>{r.atr_pct_now:.2f}%</td>"
+        f"<td class='muted'>{_num(r.atr_ratio_now_vs_med)}x normal</td></tr>"
+        for r in one_h.sort_values("atr_pct_now", ascending=False).itertuples(index=False)
+    ) or "<tr><td class='muted'>no 1h data</td></tr>"
     regime_rows = "".join(
-        f"<tr><td><b>{r.coin}</b></td><td>{r.atr_ratio_now_vs_med:.2f}x</td>"
-        f"<td class='muted'>{'expanding' if r.atr_ratio_now_vs_med >= 1 else 'compressed'}</td></tr>"
-        for r in one_h.itertuples(index=False)
+        f"<tr><td><b>{r.coin}</b></td><td>{_num(r.atr_ratio_now_vs_med)}x</td>"
+        f"<td><span class='pill' style='background:{REGIME_COLOR.get(r.regime, '#111827')}'>{r.regime}</span></td></tr>"
+        for r in one_h.sort_values("atr_ratio_now_vs_med", ascending=False).itertuples(index=False)
     )
 
     alert_html = "".join(f"<div class='alert'>{html.escape(a)}</div>" for a in alerts) or "<div class='muted'>no alerts yet</div>"
-    legend = "".join(f"<span style='background:{col}'>{b}</span>" for b, col in BAND_COLOR.items() if b != "NA")
+    legend = "".join(
+        f"<span style='background:{col}'>{name} {lo:g}{'–' + format(hi, 'g') if hi != float('inf') else '+'}x</span>"
+        for lo, hi, name, col in REGIMES)
     overall = "".join(
         f"<div class='mini'><div class='lbl'><span>{tf}</span><span id='ovv-{tf}'></span></div><svg id='ov-{tf}'></svg></div>"
         for tf in tfs if any(k.endswith("|" + tf) for k in series)
@@ -378,9 +380,9 @@ def render(table: pd.DataFrame, alerts: list[str], series: dict | None = None,
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 {head_extra}
-<title>Volatility List</title><style>{CSS}</style></head><body{body_attrs} data-stop="{STOP_PCT}">
+<title>Volatility List</title><style>{CSS}</style></head><body{body_attrs}>
 <header><h1>Volatility List</h1>
-<span class="muted">rules: {STOP_PCT}% stop / {TARGET_PCT}% target (R:R {REWARD_RISK}), ${NOTIONAL_USD:,} notional · break-even win rate {BREAKEVEN_WR:.0f}% taker, {BREAKEVEN_WR_MAKER:.0f}% maker</span>
+<span class="muted">ATR({ATR_N}) as % of price · compared with each pair's own multi-month median</span>
 {status}</header>
 {overlay}
 <main>
@@ -388,24 +390,25 @@ def render(table: pd.DataFrame, alerts: list[str], series: dict | None = None,
 {mtf_panel}
 <section class="panel"><h2>Overall volatility vs normal, median of all coins (1.0 = normal, dashed)</h2>
 <div class="overall">{overall}</div></section>
-<section class="panel"><h2>Stop distance in ATRs, per coin and timeframe</h2>
-<div class="legend">{legend}<span style="outline:2px solid #fbbf24;background:transparent">home TF (≥40% of history SWEET)</span><span style="background:transparent">★ tradeable now</span></div>
-<div class="muted" style="font-size:12px;margin-bottom:8px">Big number = how many current ATRs fit inside the {STOP_PCT}% stop. Small number = current ATR vs its multi-month median (below 1 = volatility compressed). Sparkline = recent history of the big number, green strip = SWEET zone. Click a cell for the full chart.</div>
+<section class="panel"><h2>Volatility per coin and timeframe</h2>
+<div class="legend">{legend}</div>
+<div class="muted" style="font-size:12px;margin-bottom:8px">Big number = current ATR({ATR_N}) as % of price: how far price typically moves in one bar. Small number = that ATR vs its multi-month median (1.00x = normal, below = compressed, above = expanded); the colour follows it. Sparkline = recent history of the small number, grey strip = normal. Click a cell for the full chart.</div>
 {''.join(grid)}
 </section></div>
 <aside style="display:flex;flex-direction:column;gap:16px">
-<section class="panel"><h2>Tradeable now</h2><table class="list">{trade_rows}</table></section>
-<section class="panel"><h2>Regime (1h ATR vs median)</h2><table class="list">{regime_rows}</table></section>
+<section class="panel"><h2>Most volatile now (1h ATR % of price)</h2><table class="list">{rank_rows}</table></section>
+<section class="panel"><h2>Regime (1h ATR vs its median)</h2><table class="list">{regime_rows}</table></section>
 {alerts_panel}
 </aside></main>
 <div id="modal"><div class="box"><span class="close" onclick="closeModal()">×</span>
 <h3 id="m-title"></h3><div class="stats" id="m-stats"></div>
-<div class="ct">Stop distance in ATRs (log scale, shaded = bands)</div><svg id="m-k"></svg>
-<div class="ct">Volatility vs this coin's normal (ATR now / multi-month median ATR, dashed = normal)</div><svg id="m-r" class="small"></svg>
+<div class="ct">ATR as % of price (dashed = multi-month median)</div><svg id="m-k"></svg>
+<div class="ct">Volatility vs this coin's normal (ATR / multi-month median ATR, shaded = regimes, dashed = normal)</div><svg id="m-r" class="small"></svg>
 </div></div>
 <div id="tip" class="tip"></div>
 <script id="series-data" type="application/json">{series_json}</script>
 <script id="mtf-data" type="application/json">{mtf_json}</script>
+<script id="regime-data" type="application/json">{REGIMES_JS}</script>
 <script>{JS}</script>
 <script>{MTF_JS}</script>
 <script>{extra_js}</script>

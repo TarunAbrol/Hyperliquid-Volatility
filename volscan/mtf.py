@@ -11,28 +11,16 @@ from pathlib import Path
 
 import pandas as pd
 
-from .classify import BANDS
-from .config import MTF_COIN, MTF_TFS, STOP_PCT, TF_MINUTES
+from .config import MTF_COIN, MTF_TFS, TF_MINUTES
 from .hl_client import REQUEST_SPACING_S, fetch_candles
 from .metrics import atr_pct
 
 LOCAL_PATH = Path(__file__).resolve().parent.parent / "dashboard" / "mtf.json"
 
 
-def zones() -> list[dict]:
-    """Band thresholds expressed in ATR% (so they can be drawn on an ATR% axis).
-    band k in [lo, hi) ATRs  <=>  atr% in (STOP/hi, STOP/lo]."""
-    out = []
-    for lo, hi, name in BANDS:
-        a_hi = STOP_PCT / lo if lo > 0 else None     # None = unbounded above
-        a_lo = STOP_PCT / hi if hi != float("inf") else 0.0
-        out.append({"name": name, "lo": a_lo, "hi": a_hi})
-    return out
-
-
 def build(coin: str = MTF_COIN, spacing: float = REQUEST_SPACING_S, log=None) -> dict:
     out = {"coin": coin, "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-           "stop_pct": STOP_PCT, "zones": zones(), "tfs": {}, "labels": dict(MTF_TFS)}
+           "tfs": {}, "labels": dict(MTF_TFS)}
     for tf, _label in MTF_TFS:
         try:
             df = fetch_candles(coin, tf, n=5000)

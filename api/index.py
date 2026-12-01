@@ -23,7 +23,7 @@ if str(ROOT) not in sys.path:
 from volscan import dashboard, mtf, pipeline  # noqa: E402
 from volscan.store import blob_env_names, blob_token, get_store  # noqa: E402
 
-N_CHUNKS = 4
+N_CHUNKS = 5                # 125 coin/timeframe pairs, about 25 per chunk
 STALE_S = 300
 PARTIAL_MAX_AGE_S = 1800   # ignore chunk results older than this when assembling
 
@@ -53,13 +53,21 @@ NO_STORAGE_NOTICE = ("Storage token missing, so live data cannot be kept between
 
 
 def page_html(store) -> str:
-    table, updated = current_table(store)
-    series = store.get("series.json") or {}
-    mtf_data = store.get("mtf.json")
     notice = NO_STORAGE_NOTICE if (os.environ.get("VERCEL") and not store.persistent) else None
+    auto = store.persistent
+    try:
+        table, updated = current_table(store)
+        series = store.get("series.json") or {}
+        mtf_data = store.get("mtf.json")
+    except Exception as e:  # storage down: still show the baseline grid instead of a raw error
+        print(f"store read failed: {e}", file=sys.stderr)
+        table, updated = pipeline.assemble(pipeline.load_baseline(), [], with_ctx=False), None
+        series, mtf_data, auto = {}, None, False
+        notice = (f"Storage read failed, so this page shows the weekly history baseline only and live "
+                  f"refresh is paused. Check the Blob store in the Vercel dashboard. Details: {e}")
     return dashboard.render(table, [], series, hosted=True, updated=updated,
                             n_chunks=N_CHUNKS, stale_s=STALE_S, notice=notice,
-                            auto_refresh=store.persistent, mtf=mtf_data)
+                            auto_refresh=auto, mtf=mtf_data)
 
 
 def refresh_chunk(store, i: int) -> dict:

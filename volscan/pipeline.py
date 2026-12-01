@@ -1,7 +1,8 @@
 """Core refresh pipeline shared by now.py (local, on demand) and api/index.py (hosted).
 
-Lean refresh = fetch a short candle window (LIVE_BARS) per pair for the live numbers, then merge
-the history-based numbers from the last full scan (reports/scan_full.csv).
+Lean refresh = fetch a short candle window (LIVE_BARS) per pair for the current ATR, then merge
+the multi-month ATR median from the last full scan (reports/scan_full.csv) to say how today's
+volatility compares with normal.
 """
 import sys
 import time
@@ -11,22 +12,19 @@ from pathlib import Path
 import pandas as pd
 
 from . import series as hist
-from .classify import band, fitness
-from .config import UNIVERSE
+from .classify import regime
+from .config import TIMEFRAMES, UNIVERSE
 from .hl_client import fetch_candles, meta_and_ctx
 from .metrics import summarize_live
 
 ROOT = Path(__file__).resolve().parent.parent
 FULL = ROOT / "reports" / "scan_full.csv"
 
-LIVE_TFS = ["5m", "15m", "30m", "1h"]   # 4h never fits 1.5%; shown stale from the full scan only
+LIVE_TFS = TIMEFRAMES
 LIVE_BARS = 600
 SPACING_S = 0.3                          # small requests are cheap on the rate limit
-HOME_MIN_SWEET_PCT = 40.0
-HISTORY_COLS = ["atr_pct_med", "sweet_hist_pct", "toohot_hist_pct", "trend_win_pct",
-                "hunt_rate_pct", "trend_med_bars", "trend_n"]
-LIVE_COLS = ["atr_pct_now", "stop_in_atr", "bar_range_ge_stop_pct", "bar_range_p95_pct",
-             "ft_med_bars", "as_of", "bars"]
+HISTORY_COLS = ["atr_pct_med"]
+LIVE_COLS = ["atr_pct_now", "bar_range_med_pct", "bar_range_p95_pct", "as_of", "bars"]
 
 
 def load_baseline() -> pd.DataFrame:
@@ -52,11 +50,6 @@ def medians(base: pd.DataFrame) -> dict:
 
 def live_pairs(coins=UNIVERSE, tfs=LIVE_TFS) -> list[tuple[str, str]]:
     return [(c, tf) for c in coins for tf in tfs]
-
-
-def home_pairs(base: pd.DataFrame, coins=UNIVERSE, tfs=LIVE_TFS) -> list[tuple[str, str]]:
-    home = base[base["sweet_hist_pct"] >= HOME_MIN_SWEET_PCT]
-    return [(r.coin, r.tf) for r in home.itertuples() if r.coin in coins and r.tf in tfs]
 
 
 def chunks(pairs: list, n: int) -> list[list]:
@@ -85,7 +78,7 @@ def fetch_live(pairs, atr_medians: dict, spacing: float = SPACING_S, log=None) -
 
 
 def assemble(base: pd.DataFrame, rows: list[dict], with_ctx: bool = True) -> pd.DataFrame:
-    """Merge live rows into the baseline: band, fitness, home TF, tradeable, stale flags."""
+    """Merge live rows into the baseline: ATR vs normal, regime, stale flags."""
     live = pd.DataFrame(rows, columns=["coin", "tf"] + LIVE_COLS)
     h = base[["coin", "tf"] + [c for c in HISTORY_COLS if c in base.columns]]
     t = h.merge(live, on=["coin", "tf"], how="left")
@@ -96,12 +89,7 @@ def assemble(base: pd.DataFrame, rows: list[dict], with_ctx: bool = True) -> pd.
         if c in old.columns:
             t[c] = t[c].where(~t["stale"], pd.Series(keyed.map(old[c]), index=t.index))
     t["atr_ratio_now_vs_med"] = t["atr_pct_now"] / t["atr_pct_med"]
-    t["band"] = t["stop_in_atr"].map(band)
-    t["fitness"] = [fitness(r) for r in t.to_dict("records")]
-    best = t.loc[t.groupby("coin")["sweet_hist_pct"].idxmax(), ["coin", "tf"]]
-    t["home_tf"] = t["coin"].map(dict(zip(best["coin"], best["tf"])))
-    t["is_home"] = t["sweet_hist_pct"] >= HOME_MIN_SWEET_PCT
-    t["tradeable"] = (t["band"] == "SWEET") & t["is_home"] & ~t["stale"]
+    t["regime"] = t["atr_ratio_now_vs_med"].map(regime)
     if with_ctx:
         try:
             ctx = meta_and_ctx()
@@ -114,7 +102,8 @@ def assemble(base: pd.DataFrame, rows: list[dict], with_ctx: bool = True) -> pd.
 def table_from_records(records: list[dict]) -> pd.DataFrame:
     """Rebuild a table from JSON records (as stored by the hosted app)."""
     t = pd.DataFrame(records)
-    for c in ("stale", "is_home", "tradeable"):
-        if c in t.columns:
-            t[c] = t[c].fillna(False).astype(bool)
+    if "stale" in t.columns:
+        t["stale"] = t["stale"].fillna(False).astype(bool)
+    if "regime" not in t.columns and "atr_ratio_now_vs_med" in t.columns:   # state saved by the old version
+        t["regime"] = t["atr_ratio_now_vs_med"].map(regime)
     return t

@@ -55,23 +55,25 @@ class BlobStore:
 
     def get(self, name: str):
         path = self.prefix + name
+        errors = []
         for access in (self.access, self._other()):
             try:
                 r = self._get(path, access=access, token=self.token, use_cache=False)
             except self._notfound:
                 return None
             except Exception as e:  # wrong access level for this store -> try the other one
-                last = e
+                errors.append(f"{access}: {e}")
                 continue
             if r is None:
                 return None
             self.access = access
             return json.loads(r.content)
-        raise RuntimeError(f"Blob GET {name} failed: {last}")
+        raise RuntimeError(f"Blob GET {name} failed. " + " | ".join(errors))
 
     def put(self, name: str, obj) -> None:
         body = json.dumps(obj, separators=(",", ":")).encode("utf-8")
         path = self.prefix + name
+        errors = []
         for access in (self.access, self._other()):
             try:
                 self._put(path, body, access=access, content_type="application/json",
@@ -79,8 +81,8 @@ class BlobStore:
                 self.access = access
                 return
             except Exception as e:
-                last = e
-        raise RuntimeError(f"Blob PUT {name} failed: {last}")
+                errors.append(f"{access}: {e}")
+        raise RuntimeError(f"Blob PUT {name} failed. " + " | ".join(errors))
 
     def describe(self) -> str:
         return f"Vercel Blob ({self.access})"

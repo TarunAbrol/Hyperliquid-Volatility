@@ -1,5 +1,5 @@
-"""Scan the token universe across timeframes and rank token/timeframe pairs by how well a
-fixed %-stop / %-target rule set (volscan/config.py) fits their current volatility.
+"""Scan the token universe across timeframes and report how volatile each token/timeframe pair
+is: current ATR as % of price and how it compares with the pair's own history.
 
 Usage:
     python scan.py                 # fetch fresh data, write reports/scan_<ts>.csv, print summary
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from volscan.classify import band, fitness
+from volscan.classify import regime
 from volscan.config import TIMEFRAMES, UNIVERSE
 from volscan.hl_client import REQUEST_SPACING_S, load_candles, meta_and_ctx
 from volscan.metrics import summarize
@@ -36,8 +36,7 @@ def run(coins, tfs, refresh=True) -> pd.DataFrame:
                     continue
                 r = {"coin": coin, "tf": tf}
                 r.update(summarize(df, tf))
-                r["band"] = band(r["stop_in_atr"])
-                r["fitness"] = fitness(r)
+                r["regime"] = regime(r["atr_ratio_now_vs_med"])
                 rows.append(r)
             except Exception as e:  # keep scanning on single failures
                 print(f"  {coin:9s} {tf:>3s}: ERROR {e}", file=sys.stderr)
@@ -58,30 +57,24 @@ def run(coins, tfs, refresh=True) -> pd.DataFrame:
 def print_summary(out: pd.DataFrame, tfs):
     pd.set_option("display.width", 200)
     pd.set_option("display.max_rows", 500)
-    print("\n=== Stop distance in ATRs (1.5% / ATR%). SWEET band = 2.5-6 ===")
-    piv = out.pivot(index="coin", columns="tf", values="stop_in_atr").reindex(columns=tfs)
-    print(piv.round(1).to_string())
+    print("\n=== Current ATR(14) as % of price ===")
+    piv = out.pivot(index="coin", columns="tf", values="atr_pct_now").reindex(columns=tfs)
+    print(piv.round(3).to_string())
 
-    print("\n=== Trend-conditional win % (EMA20/50 filter, first-touch, ties=loss) ===")
-    piv = out.pivot(index="coin", columns="tf", values="trend_win_pct").reindex(columns=tfs)
-    print(piv.round(0).to_string())
+    print("\n=== Multi-month median ATR % (normal) ===")
+    piv = out.pivot(index="coin", columns="tf", values="atr_pct_med").reindex(columns=tfs)
+    print(piv.round(3).to_string())
 
-    print("\n=== Stopped-then-target-hit-anyway rate % (the SL-hunt pain) ===")
-    piv = out.pivot(index="coin", columns="tf", values="hunt_rate_pct").reindex(columns=tfs)
-    print(piv.round(0).to_string())
+    print("\n=== Current ATR vs its median (1.00 = normal) ===")
+    piv = out.pivot(index="coin", columns="tf", values="atr_ratio_now_vs_med").reindex(columns=tfs)
+    print(piv.round(2).to_string())
 
-    print("\n=== Median bars for the stop/target bracket to resolve (first touch, unconditional) ===")
-    piv = out.pivot(index="coin", columns="tf", values="ft_med_bars").reindex(columns=tfs)
-    print(piv.round(0).to_string())
-
-    cols = ["coin", "tf", "band", "fitness", "stop_in_atr", "atr_pct_now", "atr_ratio_now_vs_med",
-            "bar_range_ge_stop_pct", "trend_win_pct", "hunt_rate_pct", "ft_med_bars", "trend_n"]
-    print("\n=== TOP 20 token/timeframe pairs by fitness ===")
-    print(out.sort_values("fitness", ascending=False)[cols].head(20).round(2).to_string(index=False))
-
-    print("\n=== Best timeframe per coin ===")
-    best = out.sort_values("fitness", ascending=False).groupby("coin").head(1)
-    print(best.sort_values("fitness", ascending=False)[cols].round(2).to_string(index=False))
+    cols = ["coin", "tf", "regime", "atr_pct_now", "atr_pct_med", "atr_ratio_now_vs_med",
+            "bar_range_med_pct", "bar_range_p95_pct"]
+    print("\n=== Most expanded pairs vs their own normal ===")
+    print(out.sort_values("atr_ratio_now_vs_med", ascending=False)[cols].head(15).round(3).to_string(index=False))
+    print("\n=== Most compressed pairs vs their own normal ===")
+    print(out.sort_values("atr_ratio_now_vs_med")[cols].head(15).round(3).to_string(index=False))
 
 
 def main():

@@ -1,13 +1,13 @@
 # Hosting on Vercel (free Hobby plan)
 
 The hosted app is `api/index.py`. It serves the same dashboard, keeps its state in Vercel Blob,
-and refreshes itself in four short chunks whenever someone opens the page and the data is older
+and refreshes itself in five short chunks whenever someone opens the page and the data is older
 than 5 minutes. Nothing runs when nobody is looking, which is what keeps it inside the free plan.
 
 ## One-time setup (about 5 minutes, all in the browser)
 
 1. **Import the repo.** Go to https://vercel.com/new, pick *Import Git Repository*, choose
-   `deltabond37-tech/Hyperliquid-Volatility`. Framework preset: **Other**. Leave build settings
+   `TarunAbrol/Hyperliquid-Volatility`. Framework preset: **Other**. Leave build settings
    empty. Click **Deploy**. The first build takes 2 to 3 minutes (it installs pandas).
 2. **Add a Blob store.** In the new project: *Storage* tab → *Create Database* → **Blob** → any
    name → *Connect to project*.

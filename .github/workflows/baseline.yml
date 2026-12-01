@@ -23,8 +23,8 @@ jobs:
       - run: python now.py --full --no-open
       - name: commit baseline
         run: |
-          git config user.name "deltabond37-tech"
-          git config user.email "335506219+deltabond37-tech@users.noreply.github.com"
+          git config user.name "TarunAbrol"
+          git config user.email "78248658+TarunAbrol@users.noreply.github.com"
           git add reports/scan_full.csv
           if git diff --cached --quiet; then echo "no change"; else
             git commit -m "Weekly history baseline ($(date -u +%Y-%m-%d))"

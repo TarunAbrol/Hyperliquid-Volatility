@@ -1,23 +1,7 @@
-"""Trading rule constants and token universe."""
+"""Token universe, timeframes and volatility settings. No trading rules: the dashboard
+measures volatility only (ATR as % of price and how it compares with each pair's own normal)."""
 
-STOP_PCT = 1.5          # fixed stop distance in % of price
-TARGET_PCT = 1.0        # fixed target distance in % of price (reward:risk = 1:1.5 since 19 Oct 2026)
-NOTIONAL_USD = 5000     # fixed position size
-TAKER_FEE_PCT = 0.045   # Hyperliquid base-tier taker fee per side (%)
-MAKER_FEE_PCT = 0.015   # Hyperliquid base-tier maker fee per side (%)
-
-
-def breakeven_win_rate(stop_pct: float = STOP_PCT, target_pct: float = TARGET_PCT,
-                       fee_per_side_pct: float = TAKER_FEE_PCT) -> float:
-    """Win rate (%) at which the rule set breaks even after fees on both sides."""
-    loss = stop_pct + 2 * fee_per_side_pct
-    win = target_pct - 2 * fee_per_side_pct
-    return loss / (win + loss) * 100
-
-
-BREAKEVEN_WR = breakeven_win_rate()                      # taker in, taker out
-BREAKEVEN_WR_MAKER = breakeven_win_rate(fee_per_side_pct=MAKER_FEE_PCT)
-REWARD_RISK = f"1:{STOP_PCT / TARGET_PCT:g}" if STOP_PCT >= TARGET_PCT else f"{TARGET_PCT / STOP_PCT:g}:1"
+ATR_N = 14              # ATR length in bars
 
 TIMEFRAMES = ["5m", "15m", "30m", "1h", "4h"]
 
