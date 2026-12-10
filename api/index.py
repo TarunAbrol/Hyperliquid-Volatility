@@ -13,6 +13,7 @@ GET  /api/state             small JSON: baseline age, chunk count
 GET  /health                liveness
 """
 import json
+import math
 import sys
 import traceback
 from datetime import datetime, timezone
@@ -33,6 +34,21 @@ MAX_BODY = 4_000_000        # Vercel caps request bodies at 4.5 MB
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _clean(o):
+    """NaN and inf as null: the browser parses these responses, and JSON.parse rejects NaN."""
+    if isinstance(o, float):
+        return o if math.isfinite(o) else None
+    if isinstance(o, dict):
+        return {k: _clean(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_clean(v) for v in o]
+    return o
+
+
+def _json(o) -> str:
+    return json.dumps(_clean(o), allow_nan=False)
 
 
 def _render(table, series, updated, mtf_data) -> str:
@@ -92,7 +108,7 @@ class handler(BaseHTTPRequestHandler):
                 return self._send(200, page_html(), "text/html; charset=utf-8")
             if u.path == "/api/refresh":
                 i = int(q.get("chunk", ["0"])[0])
-                return self._send(200, json.dumps(refresh_chunk(i)))
+                return self._send(200, _json(refresh_chunk(i)))
             if u.path == "/api/state":
                 return self._send(200, json.dumps({
                     "storage": "none (the browser keeps the last refreshed page)",
@@ -113,7 +129,7 @@ class handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("content-length") or 0)
             if n <= 0 or n > MAX_BODY:
                 return self._send(413, json.dumps({"error": f"body must be 1..{MAX_BODY} bytes, got {n}"}))
-            return self._send(200, json.dumps(assemble(json.loads(self.rfile.read(n)))))
+            return self._send(200, _json(assemble(json.loads(self.rfile.read(n)))))
         except Exception as e:
             return self._fail(e)
 
