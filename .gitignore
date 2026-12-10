@@ -12,3 +12,5 @@ data/
 reports/alerts.log
 reports/scan_20*.csv
 
+# leftover local state from the old Blob-backed hosted app
+dashboard/store/
