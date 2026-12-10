@@ -32,11 +32,11 @@ dashboard gets the same data.
 
 ## Hosted on Vercel (free plan, refresh on open)
 
-`api/index.py` serves the dashboard from Vercel Blob state and refreshes it in five short chunks
-whenever the page is opened and the data is older than 5 minutes. If the Blob store cannot be
-read, the page still loads with the weekly baseline and a warning instead of an error. Pushing to GitHub redeploys.
-Setup steps and day-to-day use are in [DEPLOY.md](DEPLOY.md). Run the same app locally with
-`python serve.py` (state in `dashboard/store/`).
+`api/index.py` serves the dashboard and refreshes it in five short chunks whenever the page is
+open and the data is older than 5 minutes. It keeps no server-side storage: the browser holds the
+last refreshed page, so a reopen is instant and nothing can run out of storage quota. Pushing to
+GitHub redeploys. Setup steps and day-to-day use are in [DEPLOY.md](DEPLOY.md). Run the same app
+locally with `python serve.py`.
 
 ## Live mode (always-on loop with alerts, for a VPS)
 

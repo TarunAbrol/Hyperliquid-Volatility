@@ -12,5 +12,3 @@ data/
 reports/alerts.log
 reports/scan_20*.csv
 
-# local state of the hosted app (python serve.py)
-dashboard/store/
