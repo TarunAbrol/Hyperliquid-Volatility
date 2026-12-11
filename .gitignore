@@ -12,5 +12,5 @@ data/
 reports/alerts.log
 reports/scan_20*.csv
 
-# local state of the hosted app (python serve.py)
+# leftover local state from the old Blob-backed hosted app
 dashboard/store/

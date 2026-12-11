@@ -5,6 +5,7 @@ The page embeds all data (table + history series), so it can be opened directly 
 Every cell shows ATR as % of price, coloured by how it compares with that pair's normal, with a
 sparkline of that comparison; click a cell for the full history.
 """
+import hashlib
 import html
 import json
 from datetime import datetime, timezone
@@ -277,33 +278,66 @@ def _cell(row: pd.Series | None, s: dict | None) -> str:
 
 HOSTED_JS = r"""
 (function(){
-const UPDATED = Date.parse(document.body.dataset.updated || '') || 0;
-const N_CHUNKS = +document.body.dataset.chunks, STALE_S = +document.body.dataset.stale;
+// The page replaces itself with document.write after a refresh, and timers survive that: stop the
+// previous copy's timers, or each refresh leaves another stale interval that refreshes again.
+(window.__vlTimers || []).forEach(clearInterval); window.__vlTimers = [];
+if (window.__vlVisible) document.removeEventListener('visibilitychange', window.__vlVisible);
+const B = document.body.dataset;
+const UPDATED = Date.parse(B.updated || '') || 0, VERSION = B.v || '';
+const N_CHUNKS = +B.chunks, STALE_S = +B.stale, KEY = 'volatility-list.page';
 let refreshing = false;
+function show(html){ document.open(); document.write(html); document.close(); }
+function json(id){ try{ return JSON.parse(document.getElementById(id).textContent); }catch(e){ return null; } }
+function saved(){ try{ return JSON.parse(localStorage.getItem(KEY) || 'null'); }catch(e){ return null; } }
+function save(updated, html){
+  try{ localStorage.setItem(KEY, JSON.stringify({v: VERSION, updated: updated, html: html})); }
+  catch(e){ try{ localStorage.removeItem(KEY); }catch(_){} }   // full or blocked: just don't keep a copy
+}
+// A fresh page load serves the weekly baseline; the browser's last live copy replaces it at once.
+const s = saved();
+if (s && s.html && s.v === VERSION && (Date.parse(s.updated) || 0) > UPDATED) {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => show(s.html));
+  else show(s.html);
+  return;
+}
 function ageLabel(){ const el=document.getElementById('age'); if(!el) return;
   if(!UPDATED){ el.textContent='no live data yet'; return; }
   const m=Math.floor((Date.now()-UPDATED)/60000); el.textContent='updated '+(m<1?'just now':m+' min ago'); }
+function fail(msg, bar, text){ text.textContent='Refresh failed: '+msg; bar.style.background='#ef4444';
+  refreshing=false; document.getElementById('ovclose').style.display='inline-block'; }
 async function refreshNow(){
   if(refreshing) return; refreshing=true;
   const ov=document.getElementById('ov'), bar=document.getElementById('ovbar'), msg=document.getElementById('ovmsg');
-  ov.style.display='flex';
+  ov.style.display='flex'; bar.style.background='';
   try{
+    let rows = [];
+    const series = json('series-data') || {};   // keep last sparklines for pairs that fail this time
     for(let i=0;i<N_CHUNKS;i++){
       msg.textContent='Fetching live candles from Hyperliquid… chunk '+(i+1)+' of '+N_CHUNKS;
-      bar.style.width=Math.round(i/N_CHUNKS*100)+'%';
+      bar.style.width=Math.round(i/(N_CHUNKS+1)*100)+'%';
       const r=await fetch('/api/refresh?chunk='+i,{cache:'no-store'}); const j=await r.json();
-      if(j.error){ msg.textContent='Refresh failed: '+j.error; bar.style.background='#ef4444'; refreshing=false; document.getElementById('ovclose').style.display='inline-block'; return; }
-      if(j.done){ bar.style.width='100%'; document.open(); document.write(j.html); document.close(); return; }
+      if(j.error) return fail(j.error, bar, msg);
+      rows = rows.concat(j.rows || []); Object.assign(series, j.series || {});
     }
-  }catch(e){ msg.textContent='Refresh failed: '+e; refreshing=false; document.getElementById('ovclose').style.display='inline-block'; }
+    msg.textContent='Building the page…'; bar.style.width=Math.round(N_CHUNKS/(N_CHUNKS+1)*100)+'%';
+    const r=await fetch('/api/assemble',{method:'POST',cache:'no-store',headers:{'content-type':'application/json'},
+      body:JSON.stringify({rows:rows, series:series, mtf:json('mtf-data')})});
+    const j=await r.json();
+    if(j.error || !j.html) return fail(j.error || 'empty response', bar, msg);
+    bar.style.width='100%'; save(j.updated, j.html); show(j.html);
+  }catch(e){ fail(e, bar, msg); }
 }
 function closeOverlay(){ const ov=document.getElementById('ov'); ov.style.display='none'; document.getElementById('ovbar').style.width='0'; document.getElementById('ovbar').style.background=''; document.getElementById('ovclose').style.display='none'; }
-window.closeOverlay=closeOverlay;
-ageLabel(); setInterval(ageLabel, 30000);
-const AUTO = document.body.dataset.auto !== '0';
-if(AUTO && (!UPDATED || Date.now()-UPDATED > STALE_S*1000)) refreshNow();
-if(AUTO) setInterval(()=>{ if(Date.now()-UPDATED > STALE_S*1000) refreshNow(); }, 60000);
-window.refreshNow=refreshNow;
+const stale = () => !UPDATED || Date.now()-UPDATED > STALE_S*1000;
+// Only refresh while someone is looking: a hidden tab waits until it is shown again.
+const maybeRefresh = () => { if(document.visibilityState === 'visible' && stale()) refreshNow(); };
+window.closeOverlay=closeOverlay; window.refreshNow=refreshNow; window.__vlVisible=maybeRefresh;
+ageLabel(); window.__vlTimers.push(setInterval(ageLabel, 30000));
+if(B.auto !== '0'){
+  maybeRefresh();
+  window.__vlTimers.push(setInterval(maybeRefresh, 60000));
+  document.addEventListener('visibilitychange', maybeRefresh);
+}
 })();
 """
 
@@ -356,8 +390,10 @@ def render(table: pd.DataFrame, alerts: list[str], series: dict | None = None,
 
     if hosted:
         head_extra = ""
+        # A saved copy in the browser is only reused while the page code is unchanged.
+        version = hashlib.sha1((CSS + JS + MTF_JS + HOSTED_JS).encode("utf-8")).hexdigest()[:10]
         body_attrs = (f' data-updated="{html.escape(updated or "")}" data-chunks="{n_chunks}" '
-                      f'data-stale="{stale_s}" data-auto="{1 if auto_refresh else 0}"')
+                      f'data-stale="{stale_s}" data-auto="{1 if auto_refresh else 0}" data-v="{version}"')
         status = (f'<span class="muted" id="age"></span>'
                   f'<span class="muted">data as of {now}</span>'
                   f'<button class="btn" onclick="refreshNow()">Refresh now</button>'

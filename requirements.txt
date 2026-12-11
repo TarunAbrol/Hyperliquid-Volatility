@@ -1,4 +1,3 @@
 requests>=2.31
 pandas>=2.0
 numpy>=1.24
-vercel>=0.11.6,<0.12   # 0.12 renamed the Blob API; pinned until store.py is ported
