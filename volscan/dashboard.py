@@ -10,6 +10,7 @@ import html
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 import pandas as pd
 
@@ -276,6 +277,20 @@ def _cell(row: pd.Series | None, s: dict | None) -> str:
             f'<span class="sub">{_num(ratio)}x</span>{_spark(s)}</td>')
 
 
+# Tab icon: a price line whose swings grow from calm (blue) to expanded (red), on the page background.
+FAVICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+    '<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="0">'
+    '<stop offset="0" stop-color="#60a5fa"/><stop offset=".5" stop-color="#f59e0b"/>'
+    '<stop offset="1" stop-color="#ef4444"/></linearGradient></defs>'
+    '<rect width="32" height="32" rx="7" fill="#0b0f17"/>'
+    '<polyline points="3,16 6,14.5 8.5,17.5 11,13 14,19.5 17,9.5 20,23 23.5,5.5 27,26.5 29.5,16" '
+    'fill="none" stroke="url(#g)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'
+    '</svg>'
+)
+FAVICON_TAG = f'<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,{quote(FAVICON_SVG)}">'
+
+
 HOSTED_JS = r"""
 (function(){
 // The page replaces itself with document.write after a refresh, and timers survive that: stop the
@@ -391,7 +406,7 @@ def render(table: pd.DataFrame, alerts: list[str], series: dict | None = None,
     if hosted:
         head_extra = ""
         # A saved copy in the browser is only reused while the page code is unchanged.
-        version = hashlib.sha1((CSS + JS + MTF_JS + HOSTED_JS).encode("utf-8")).hexdigest()[:10]
+        version = hashlib.sha1((CSS + JS + MTF_JS + HOSTED_JS + FAVICON_TAG).encode("utf-8")).hexdigest()[:10]
         body_attrs = (f' data-updated="{html.escape(updated or "")}" data-chunks="{n_chunks}" '
                       f'data-stale="{stale_s}" data-auto="{1 if auto_refresh else 0}" data-v="{version}"')
         status = (f'<span class="muted" id="age"></span>'
@@ -416,7 +431,7 @@ def render(table: pd.DataFrame, alerts: list[str], series: dict | None = None,
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 {head_extra}
-<title>Volatility List</title><style>{CSS}</style></head><body{body_attrs}>
+<title>Volatility List</title>{FAVICON_TAG}<style>{CSS}</style></head><body{body_attrs}>
 <header><h1>Volatility List</h1>
 <span class="muted">ATR({ATR_N}) as % of price · compared with each pair's own multi-month median</span>
 {status}</header>
