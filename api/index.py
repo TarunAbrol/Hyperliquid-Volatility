@@ -85,6 +85,18 @@ def assemble(body: dict) -> dict:
             "html": _render(table, series, updated, mtf_data)}
 
 
+def route(raw: str) -> tuple[str, dict]:
+    """(path, query) for a request. vercel.json sends every path to this function and passes the
+    visited path as ?__path=..., because depending on the runtime the function itself sees either
+    the visited path or its own path (/api/index)."""
+    u = urlparse(raw)
+    q = parse_qs(u.query)
+    path = (q.pop("__path", None) or [u.path])[0] or "/"
+    if path in ("/api/index", "/api/index.py", "/index.html"):
+        path = "/"
+    return path, q
+
+
 class handler(BaseHTTPRequestHandler):
     def _send(self, status: int, body: str | bytes, ctype: str = "application/json; charset=utf-8"):
         if isinstance(body, str):
@@ -101,31 +113,30 @@ class handler(BaseHTTPRequestHandler):
                                            "trace": traceback.format_exc()[-1500:]}))
 
     def do_GET(self):
-        u = urlparse(self.path)
-        q = parse_qs(u.query)
+        path, q = route(self.path)
         try:
-            if u.path in ("/", "/index.html"):
+            if path == "/":
                 return self._send(200, page_html(), "text/html; charset=utf-8")
-            if u.path == "/api/refresh":
+            if path == "/api/refresh":
                 i = int(q.get("chunk", ["0"])[0])
                 return self._send(200, _json(refresh_chunk(i)))
-            if u.path == "/api/state":
+            if path == "/api/state":
                 return self._send(200, json.dumps({
                     "storage": "none (the browser keeps the last refreshed page)",
                     "n_chunks": N_CHUNKS, "stale_s": STALE_S,
                     "baseline_age_days": pipeline.baseline_age_days(),
                 }))
-            if u.path == "/health":
+            if path == "/health":
                 return self._send(200, json.dumps({"ok": True}))
-            return self._send(404, json.dumps({"error": "not found"}))
+            return self._send(404, json.dumps({"error": "not found", "path": path}))
         except Exception as e:
             return self._fail(e)
 
     def do_POST(self):
-        u = urlparse(self.path)
+        path, _ = route(self.path)
         try:
-            if u.path != "/api/assemble":
-                return self._send(404, json.dumps({"error": "not found"}))
+            if path != "/api/assemble":
+                return self._send(404, json.dumps({"error": "not found", "path": path}))
             n = int(self.headers.get("content-length") or 0)
             if n <= 0 or n > MAX_BODY:
                 return self._send(413, json.dumps({"error": f"body must be 1..{MAX_BODY} bytes, got {n}"}))
